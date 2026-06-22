@@ -5,11 +5,17 @@ __pycache__
 */build/*
 */dist/*
 .ruff_cache/
+.venv*/*
 
 # misc
+.DS_Store
 .coverage
 coverage.xml
 
 # Home Assistant configuration
 config/*
 !config/configuration.yaml
+
+# Debug credentials (never commit these!)
+debug/credentials.py
+debug/.env

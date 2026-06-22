@@ -2,27 +2,77 @@
 
 References:
  - https://github.com/ludeeus/integration_blueprint/blob/main/custom_components/integration_blueprint/sensor.py
- - https://github.com/home-assistant/example-custom-config/blob/master/custom_components/detailed_hello_world_push/sensor.py
-  https://github.com/DeebotUniverse/Deebot-4-Home-Assistant/blob/dev/custom_components/deebot/sensor.py
+ - https://github.com/home-assistant/example-custom-config/blob/master/custom_components/detailed_hello_world_push/custom_components/detailed_hello_world_push/sensor.py
+ - https://github.com/DeebotUniverse/Deebot-4-Home-Assistant/blob/dev/custom_components/deebot/sensor.py
 
 """
 
 from __future__ import annotations
-
-from ambientika_py import DeviceStatus, LightSensorLevel, FanSpeed, OperatingMode, HumidityLevel
+from enum import Enum
+from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import Entity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.components.sensor.const import SensorDeviceClass
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, LOGGER, AirQuality, FilterStatus
 from .hub import AmbientikaHub
 
+
+# Enums for device states (matching Swagger API specification exactly)
+class LightSensorLevel(Enum):
+    """Light sensor level enumeration (LightSensorLevelEnum from API)."""
+
+    NotAvailable = "NotAvailable"
+    Off = "Off"
+    Low = "Low"
+    Medium = "Medium"
+    # Note: No "High" value in API specification
+
+
+class FanSpeed(Enum):
+    """Fan speed enumeration (FanSpeed from API)."""
+
+    Low = "Low"
+    Medium = "Medium"
+    High = "High"
+
+
+class OperatingMode(Enum):
+    """Operating mode enumeration (OperatingMode from API)."""
+
+    Smart = "Smart"
+    Auto = "Auto"
+    ManualHeatRecovery = "ManualHeatRecovery"
+    Night = "Night"
+    AwayHome = "AwayHome"
+    Surveillance = "Surveillance"
+    TimedExpulsion = "TimedExpulsion"
+    Expulsion = "Expulsion"
+    Intake = "Intake"
+    MasterSlaveFlow = "MasterSlaveFlow"
+    SlaveMasterFlow = "SlaveMasterFlow"
+    Off = "Off"
+
+
+class HumidityLevel(Enum):
+    """Humidity level enumeration (HumidityLevel from API)."""
+
+    Dry = "Dry"
+    Normal = "Normal"
+    Moist = "Moist"  # API uses "Moist" not "Wet"
+
+
+# Type alias for device status (replacing DeviceStatus from ambientika_py)
+DeviceStatus = dict[str, Any]
+
 # Import management sensors
 try:
     from .management import async_setup_entry as setup_management_sensors
+
     MANAGEMENT_SENSORS_AVAILABLE = True
 except ImportError:
     MANAGEMENT_SENSORS_AVAILABLE = False
@@ -31,6 +81,7 @@ except ImportError:
 # Import zone synchronization
 try:
     from .zone_sync import AmbientikaZoneSync
+
     ZONE_SYNC_AVAILABLE = True
 except ImportError:
     ZONE_SYNC_AVAILABLE = False
@@ -44,56 +95,24 @@ async def async_setup_entry(
     hub: AmbientikaHub = hass.data[DOMAIN][entry.entry_id]
 
     # Add all sensor entities for each device
-    async_add_entities(
-        [
-            TemperatureSensor(hub, device)
-            for device in hub.devices
-        ]
-    )
-    async_add_entities(
-        [
-            HumiditySensor(hub, device)
-            for device in hub.devices
-        ]
-    )
-    async_add_entities(
-        [
-            AirQualitySensor(hub, device)
-            for device in hub.devices
-        ]
-    )
-    async_add_entities(
-        [
-            FilterStatusSensor(hub, device)
-            for device in hub.devices
-        ]
-    )
+    async_add_entities([TemperatureSensor(hub, device) for device in hub.devices])
+    async_add_entities([HumiditySensor(hub, device) for device in hub.devices])
+    async_add_entities([AirQualitySensor(hub, device) for device in hub.devices])
+    async_add_entities([FilterStatusSensor(hub, device) for device in hub.devices])
     # Add select state monitoring sensors
     async_add_entities(
-        [
-            LightSensorLevelStateSensor(hub, device)
-            for device in hub.devices
-        ]
+        [LightSensorLevelStateSensor(hub, device) for device in hub.devices]
     )
+    async_add_entities([FanSpeedStateSensor(hub, device) for device in hub.devices])
     async_add_entities(
-        [
-            FanSpeedStateSensor(hub, device)
-            for device in hub.devices
-        ]
-    )
-    async_add_entities(
-        [
-            OperatingModeStateSensor(hub, device)
-            for device in hub.devices
-        ]
+        [OperatingModeStateSensor(hub, device) for device in hub.devices]
     )
     # Add humidity level state sensor
     async_add_entities(
-        [
-            HumidityLevelStateSensor(hub, device)
-            for device in hub.devices
-        ]
+        [HumidityLevelStateSensor(hub, device) for device in hub.devices]
     )
+    # Add signal strength sensor for WiFi monitoring
+    async_add_entities([SignalStrengthSensor(hub, device) for device in hub.devices])
     # NOTE: Alarm sensors are implemented as binary_sensors in binary_sensor.py
     # They should not be duplicated here as regular sensors
 
@@ -110,6 +129,7 @@ async def async_setup_entry(
     # Add diagnostic sensors
     try:
         from .diagnostic_sensor import async_setup_entry as setup_diagnostic_sensors
+
         LOGGER.debug("Setting up diagnostic sensors")
         await setup_diagnostic_sensors(hass, entry, async_add_entities)
     except Exception as e:
@@ -124,16 +144,14 @@ async def async_setup_entry(
             await zone_sync.async_initialize()
 
             # Store zone sync manager for use by other components
-            if not hasattr(hass.data[DOMAIN], 'zone_sync'):
-                hass.data[DOMAIN]['zone_sync'] = {}
-            hass.data[DOMAIN]['zone_sync'][entry.entry_id] = zone_sync
+            if "zone_sync" not in hass.data[DOMAIN]:
+                hass.data[DOMAIN]["zone_sync"] = {}
+            hass.data[DOMAIN]["zone_sync"][entry.entry_id] = zone_sync
         except Exception as e:
             LOGGER.error(f"Failed to setup zone synchronization: {e}")
     else:
         LOGGER.info("Zone synchronization not available")
 
-
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 class SensorBase(CoordinatorEntity, Entity):
     """Base representation of an Ambientika Sensor."""
@@ -176,7 +194,9 @@ class SensorBase(CoordinatorEntity, Entity):
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
                 # Get the current status without making an API call
-                return device.current_status if hasattr(device, 'current_status') else None
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
         return None
 
 
@@ -252,7 +272,9 @@ class AirQualitySensor(SensorBase):
     def state(self):
         """State of the sensor."""
         if status := self.device_status:
-            air_quality = status.get("air_quality")
+            air_quality = status.get(
+                "airQuality"
+            )  # Fixed: changed from air_quality to airQuality
             if air_quality and air_quality in AirQuality.__members__:
                 return AirQuality[air_quality]
 
@@ -274,7 +296,9 @@ class FilterStatusSensor(SensorBase):
     def state(self):
         """State of the sensor."""
         if status := self.device_status:
-            filter_status = status.get("filters_status")
+            filter_status = status.get(
+                "filtersStatus"
+            )  # Fixed: changed from filters_status to filtersStatus
             if filter_status and filter_status in FilterStatus.__members__:
                 return FilterStatus[filter_status]
 
@@ -284,18 +308,94 @@ class FilterStatusSensor(SensorBase):
         return [name for name, _ in FilterStatus.__members__.items()]
 
 
+class SignalStrengthSensor(SensorBase):
+    """Sensor for WiFi signal strength monitoring.
+
+    This sensor provides WiFi signal strength information from the Ambientika device.
+    Uses the direct API endpoint /Device/device-status to get complete status including
+    signal strength data (signalStrenght field with API typo).
+
+    Signal Strength Values:
+    - Excellent: -30 to -50 dBm
+    - Good: -50 to -60 dBm
+    - Fair: -60 to -70 dBm
+    - Poor: -70 to -80 dBm
+    - Very Poor: -80 dBm and below
+
+    ✅ Status: Signal strength now available via direct API (2025-08)
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "signal_strength"
+    _attr_icon = "mdi:wifi-strength-4"  # Changed back to indicate available
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_unit_of_measurement = "dBm"
+    _attr_state_class = "measurement"
+
+    def __init__(self, coordinator, device):
+        """Initialize the sensor."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{self._serial}_signal_strength"
+
+    @property
+    def state(self):
+        """State of the sensor (signal strength in dBm)."""
+        if status := self.device_status:
+            signal_strength = status.get("signalStrenght")
+            if signal_strength is not None:
+                try:
+                    return int(signal_strength)
+                except (ValueError, TypeError):
+                    LOGGER.warning(
+                        "Invalid signal strength value for device %s: %s",
+                        self._serial,
+                        signal_strength,
+                    )
+                    return None
+        return None
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return self.device_status is not None
+
+    @property
+    def extra_state_attributes(self):
+        """Return additional state attributes."""
+        attributes = {}
+        if status := self.device_status:
+            signal_strength = status.get("signalStrenght")
+            if signal_strength is not None:
+                try:
+                    signal_value = int(signal_strength)
+                    if signal_value >= -50:
+                        attributes["signal_quality"] = "Excellent"
+                    elif signal_value >= -60:
+                        attributes["signal_quality"] = "Good"
+                    elif signal_value >= -70:
+                        attributes["signal_quality"] = "Fair"
+                    elif signal_value >= -80:
+                        attributes["signal_quality"] = "Poor"
+                    else:
+                        attributes["signal_quality"] = "Very Poor"
+                    attributes["signal_strength_raw"] = signal_value
+                except (ValueError, TypeError):
+                    pass
+        return attributes
+
+
 class LightSensorLevelStateSensor(SensorBase):
     """Sensor for monitoring the current light sensor level state.
-    
+
     ZONE-AWARE MASTER DATA CONSUMPTION:
     This sensor implements the core zone functionality by showing master device settings
     for non-master devices within the same zone. This ensures that:
-    
+
     1. Master devices display their own light sensor level state
     2. Slave devices in the same zone display their master's light sensor level state
     3. Each zone operates independently with its own master/slave hierarchy
-    
-    This fulfills the requirement: "Ensure consumed master data for non master device 
+
+    This fulfills the requirement: "Ensure consumed master data for non master device
     entities respect the corresponding zone if there are multiple zones configured"
     """
 
@@ -318,7 +418,7 @@ class LightSensorLevelStateSensor(SensorBase):
         this_device_zone = None
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                this_device_zone = getattr(device, 'zone_index', 0)
+                this_device_zone = getattr(device, "zone_index", 0)
                 break
 
         if this_device_zone is None:
@@ -326,11 +426,13 @@ class LightSensorLevelStateSensor(SensorBase):
 
         # Find the master device in the same zone
         for device in self.coordinator.data:
-            device_zone = getattr(device, 'zone_index', 0)
-            device_role = getattr(device, 'role', '').lower()
+            device_zone = getattr(device, "zone_index", 0)
+            device_role = getattr(device, "role", "").lower()
 
-            if device_zone == this_device_zone and device_role == 'master':
-                return device.current_status if hasattr(device, 'current_status') else None
+            if device_zone == this_device_zone and device_role == "master":
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
 
         return None
 
@@ -341,8 +443,8 @@ class LightSensorLevelStateSensor(SensorBase):
 
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                device_role = getattr(device, 'role', '').lower()
-                return device_role == 'master'
+                device_role = getattr(device, "role", "").lower()
+                return device_role == "master"
         return False
 
     @property
@@ -357,7 +459,9 @@ class LightSensorLevelStateSensor(SensorBase):
 
         if status:
             try:
-                light_sensor_value = status.get("light_sensor_level")
+                light_sensor_value = status.get(
+                    "lightSensorLevel"
+                )  # Fixed: changed from light_sensor_level to lightSensorLevel
                 if light_sensor_value is not None:
                     # Convert numeric value to LightSensorLevel enum
                     for level in LightSensorLevel:
@@ -369,7 +473,9 @@ class LightSensorLevelStateSensor(SensorBase):
                 LOGGER.error(
                     "Invalid light sensor level value for device %s: %s - %s",
                     self._serial,
-                    status.get("light_sensor_level"),
+                    status.get(
+                        "lightSensorLevel"
+                    ),  # Fixed: changed from light_sensor_level to lightSensorLevel
                     str(e),
                 )
         return None
@@ -377,7 +483,11 @@ class LightSensorLevelStateSensor(SensorBase):
     @property
     def options(self):
         """Return the list of available options."""
-        return [level.name for level in LightSensorLevel if level != LightSensorLevel.NotAvailable]
+        return [
+            level.name
+            for level in LightSensorLevel
+            if level != LightSensorLevel.NotAvailable
+        ]
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -393,7 +503,7 @@ class LightSensorLevelStateSensor(SensorBase):
             attributes["device_role"] = "master"
         else:
             attributes["source"] = "master_device"
-            attributes["device_role"] = getattr(self._device, 'role', 'unknown').lower()
+            attributes["device_role"] = getattr(self._device, "role", "unknown").lower()
 
             # Find master device info
             this_device_zone = None
@@ -402,15 +512,15 @@ class LightSensorLevelStateSensor(SensorBase):
 
             for device in self.coordinator.data:
                 if device.serial_number == self._serial:
-                    this_device_zone = getattr(device, 'zone_index', 0)
+                    this_device_zone = getattr(device, "zone_index", 0)
                     break
 
             if this_device_zone is not None:
                 for device in self.coordinator.data:
-                    device_zone = getattr(device, 'zone_index', 0)
-                    device_role = getattr(device, 'role', '').lower()
+                    device_zone = getattr(device, "zone_index", 0)
+                    device_role = getattr(device, "role", "").lower()
 
-                    if device_zone == this_device_zone and device_role == 'master':
+                    if device_zone == this_device_zone and device_role == "master":
                         master_device_name = device.name
                         master_device_serial = device.serial_number
                         break
@@ -424,7 +534,7 @@ class LightSensorLevelStateSensor(SensorBase):
 
 class FanSpeedStateSensor(SensorBase):
     """Sensor for monitoring the current fan speed state.
-    
+
     ZONE-AWARE MASTER DATA CONSUMPTION:
     Implements zone-aware master data consumption like LightSensorLevelStateSensor.
     Shows master device fan speed settings for slave devices in the same zone.
@@ -449,7 +559,7 @@ class FanSpeedStateSensor(SensorBase):
         this_device_zone = None
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                this_device_zone = getattr(device, 'zone_index', 0)
+                this_device_zone = getattr(device, "zone_index", 0)
                 break
 
         if this_device_zone is None:
@@ -457,11 +567,13 @@ class FanSpeedStateSensor(SensorBase):
 
         # Find the master device in the same zone
         for device in self.coordinator.data:
-            device_zone = getattr(device, 'zone_index', 0)
-            device_role = getattr(device, 'role', '').lower()
+            device_zone = getattr(device, "zone_index", 0)
+            device_role = getattr(device, "role", "").lower()
 
-            if device_zone == this_device_zone and device_role == 'master':
-                return device.current_status if hasattr(device, 'current_status') else None
+            if device_zone == this_device_zone and device_role == "master":
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
 
         return None
 
@@ -472,8 +584,8 @@ class FanSpeedStateSensor(SensorBase):
 
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                device_role = getattr(device, 'role', '').lower()
-                return device_role == 'master'
+                device_role = getattr(device, "role", "").lower()
+                return device_role == "master"
         return False
 
     @property
@@ -488,7 +600,9 @@ class FanSpeedStateSensor(SensorBase):
 
         if status:
             try:
-                fan_speed_value = status.get("fan_speed")
+                fan_speed_value = status.get(
+                    "fanSpeed"
+                )  # Fixed: changed from fan_speed to fanSpeed
                 if fan_speed_value is not None:
                     # Convert value to FanSpeed enum
                     for speed in FanSpeed:
@@ -500,7 +614,7 @@ class FanSpeedStateSensor(SensorBase):
                 LOGGER.error(
                     "Invalid fan speed value for device %s: %s - %s",
                     self._serial,
-                    status.get("fan_speed"),
+                    status.get("fanSpeed"),  # Fixed: changed from fan_speed to fanSpeed
                     str(e),
                 )
         return None
@@ -524,7 +638,7 @@ class FanSpeedStateSensor(SensorBase):
             attributes["device_role"] = "master"
         else:
             attributes["source"] = "master_device"
-            attributes["device_role"] = getattr(self._device, 'role', 'unknown').lower()
+            attributes["device_role"] = getattr(self._device, "role", "unknown").lower()
 
             # Find master device info
             this_device_zone = None
@@ -533,15 +647,15 @@ class FanSpeedStateSensor(SensorBase):
 
             for device in self.coordinator.data:
                 if device.serial_number == self._serial:
-                    this_device_zone = getattr(device, 'zone_index', 0)
+                    this_device_zone = getattr(device, "zone_index", 0)
                     break
 
             if this_device_zone is not None:
                 for device in self.coordinator.data:
-                    device_zone = getattr(device, 'zone_index', 0)
-                    device_role = getattr(device, 'role', '').lower()
+                    device_zone = getattr(device, "zone_index", 0)
+                    device_role = getattr(device, "role", "").lower()
 
-                    if device_zone == this_device_zone and device_role == 'master':
+                    if device_zone == this_device_zone and device_role == "master":
                         master_device_name = device.name
                         master_device_serial = device.serial_number
                         break
@@ -555,7 +669,7 @@ class FanSpeedStateSensor(SensorBase):
 
 class OperatingModeStateSensor(SensorBase):
     """Sensor for monitoring the current operating mode state.
-    
+
     ZONE-AWARE MASTER DATA CONSUMPTION:
     Implements zone-aware master data consumption like other state sensors.
     Shows master device operating mode for slave devices in the same zone.
@@ -580,7 +694,7 @@ class OperatingModeStateSensor(SensorBase):
         this_device_zone = None
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                this_device_zone = getattr(device, 'zone_index', 0)
+                this_device_zone = getattr(device, "zone_index", 0)
                 break
 
         if this_device_zone is None:
@@ -588,11 +702,13 @@ class OperatingModeStateSensor(SensorBase):
 
         # Find the master device in the same zone
         for device in self.coordinator.data:
-            device_zone = getattr(device, 'zone_index', 0)
-            device_role = getattr(device, 'role', '').lower()
+            device_zone = getattr(device, "zone_index", 0)
+            device_role = getattr(device, "role", "").lower()
 
-            if device_zone == this_device_zone and device_role == 'master':
-                return device.current_status if hasattr(device, 'current_status') else None
+            if device_zone == this_device_zone and device_role == "master":
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
 
         return None
 
@@ -603,8 +719,8 @@ class OperatingModeStateSensor(SensorBase):
 
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                device_role = getattr(device, 'role', '').lower()
-                return device_role == 'master'
+                device_role = getattr(device, "role", "").lower()
+                return device_role == "master"
         return False
 
     @property
@@ -619,11 +735,16 @@ class OperatingModeStateSensor(SensorBase):
 
         if status:
             try:
-                operating_mode_value = status.get("operating_mode")
+                operating_mode_value = status.get(
+                    "operatingMode"
+                )  # Fixed: changed from operating_mode to operatingMode
                 if operating_mode_value is not None:
                     # Convert value to OperatingMode enum
                     for mode in OperatingMode:
-                        if mode.value == operating_mode_value or mode == operating_mode_value:
+                        if (
+                            mode.value == operating_mode_value
+                            or mode == operating_mode_value
+                        ):
                             return mode.name
                     # If we can't match the value, return the raw value
                     return str(operating_mode_value)
@@ -631,7 +752,9 @@ class OperatingModeStateSensor(SensorBase):
                 LOGGER.error(
                     "Invalid operating mode value for device %s: %s - %s",
                     self._serial,
-                    status.get("operating_mode"),
+                    status.get(
+                        "operatingMode"
+                    ),  # Fixed: changed from operating_mode to operatingMode
                     str(e),
                 )
         return None
@@ -655,7 +778,7 @@ class OperatingModeStateSensor(SensorBase):
             attributes["device_role"] = "master"
         else:
             attributes["source"] = "master_device"
-            attributes["device_role"] = getattr(self._device, 'role', 'unknown').lower()
+            attributes["device_role"] = getattr(self._device, "role", "unknown").lower()
 
             # Find master device info
             this_device_zone = None
@@ -664,15 +787,15 @@ class OperatingModeStateSensor(SensorBase):
 
             for device in self.coordinator.data:
                 if device.serial_number == self._serial:
-                    this_device_zone = getattr(device, 'zone_index', 0)
+                    this_device_zone = getattr(device, "zone_index", 0)
                     break
 
             if this_device_zone is not None:
                 for device in self.coordinator.data:
-                    device_zone = getattr(device, 'zone_index', 0)
-                    device_role = getattr(device, 'role', '').lower()
+                    device_zone = getattr(device, "zone_index", 0)
+                    device_role = getattr(device, "role", "").lower()
 
-                    if device_zone == this_device_zone and device_role == 'master':
+                    if device_zone == this_device_zone and device_role == "master":
                         master_device_name = device.name
                         master_device_serial = device.serial_number
                         break
@@ -686,7 +809,7 @@ class OperatingModeStateSensor(SensorBase):
 
 class HumidityLevelStateSensor(SensorBase):
     """Sensor for monitoring the current humidity level state.
-    
+
     ZONE-AWARE MASTER DATA CONSUMPTION:
     Implements zone-aware master data consumption like other state sensors.
     Shows master device humidity level settings for slave devices in the same zone.
@@ -711,7 +834,7 @@ class HumidityLevelStateSensor(SensorBase):
         this_device_zone = None
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                this_device_zone = getattr(device, 'zone_index', 0)
+                this_device_zone = getattr(device, "zone_index", 0)
                 break
 
         if this_device_zone is None:
@@ -719,11 +842,13 @@ class HumidityLevelStateSensor(SensorBase):
 
         # Find the master device in the same zone
         for device in self.coordinator.data:
-            device_zone = getattr(device, 'zone_index', 0)
-            device_role = getattr(device, 'role', '').lower()
+            device_zone = getattr(device, "zone_index", 0)
+            device_role = getattr(device, "role", "").lower()
 
-            if device_zone == this_device_zone and device_role == 'master':
-                return device.current_status if hasattr(device, 'current_status') else None
+            if device_zone == this_device_zone and device_role == "master":
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
 
         return None
 
@@ -734,8 +859,8 @@ class HumidityLevelStateSensor(SensorBase):
 
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
-                device_role = getattr(device, 'role', '').lower()
-                return device_role == 'master'
+                device_role = getattr(device, "role", "").lower()
+                return device_role == "master"
         return False
 
     @property
@@ -750,11 +875,16 @@ class HumidityLevelStateSensor(SensorBase):
 
         if status:
             try:
-                humidity_level_value = status.get("humidity_level")
+                humidity_level_value = status.get(
+                    "humidityLevel"
+                )  # Fixed: changed from humidity_level to humidityLevel
                 if humidity_level_value is not None:
                     # Convert value to HumidityLevel enum
                     for level in HumidityLevel:
-                        if level.value == humidity_level_value or level == humidity_level_value:
+                        if (
+                            level.value == humidity_level_value
+                            or level == humidity_level_value
+                        ):
                             return level.name
                     # If we can't match the value, return the raw value
                     return str(humidity_level_value)
@@ -762,7 +892,9 @@ class HumidityLevelStateSensor(SensorBase):
                 LOGGER.error(
                     "Invalid humidity level value for device %s: %s - %s",
                     self._serial,
-                    status.get("humidity_level"),
+                    status.get(
+                        "humidityLevel"
+                    ),  # Fixed: changed from humidity_level to humidityLevel
                     str(e),
                 )
         return None
@@ -786,7 +918,7 @@ class HumidityLevelStateSensor(SensorBase):
             attributes["device_role"] = "master"
         else:
             attributes["source"] = "master_device"
-            attributes["device_role"] = getattr(self._device, 'role', 'unknown').lower()
+            attributes["device_role"] = getattr(self._device, "role", "unknown").lower()
 
             # Find master device info
             this_device_zone = None
@@ -795,15 +927,15 @@ class HumidityLevelStateSensor(SensorBase):
 
             for device in self.coordinator.data:
                 if device.serial_number == self._serial:
-                    this_device_zone = getattr(device, 'zone_index', 0)
+                    this_device_zone = getattr(device, "zone_index", 0)
                     break
 
             if this_device_zone is not None:
                 for device in self.coordinator.data:
-                    device_zone = getattr(device, 'zone_index', 0)
-                    device_role = getattr(device, 'role', '').lower()
+                    device_zone = getattr(device, "zone_index", 0)
+                    device_role = getattr(device, "role", "").lower()
 
-                    if device_zone == this_device_zone and device_role == 'master':
+                    if device_zone == this_device_zone and device_role == "master":
                         master_device_name = device.name
                         master_device_serial = device.serial_number
                         break
@@ -813,5 +945,3 @@ class HumidityLevelStateSensor(SensorBase):
             attributes["zone_index"] = this_device_zone
 
         return attributes
-
-

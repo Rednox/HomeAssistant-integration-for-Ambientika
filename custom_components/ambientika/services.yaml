@@ -37,3 +37,14 @@ get_zone_status:
       required: false
       selector:
         text:
+
+refresh_devices:
+  name: Refresh Device Data
+  description: Force an immediate refresh of device data from the Ambientika API (bypasses cache and polling interval)
+  fields:
+    entry_id:
+      name: Config Entry ID
+      description: The configuration entry ID to refresh (optional - will refresh all if not provided)
+      required: false
+      selector:
+        text:

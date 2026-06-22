@@ -27,24 +27,8 @@ async def async_setup_entry(
     # Add management sensors
     management_sensors = [
         AmbientikaManagementSensor(hub, entry.data),
-        ZoneManagementSensor(hub, entry.data)
+        ZoneManagementSensor(hub, entry.data),
     ]
-
-    # Add diagnostic sensors for each device
-    for device in hub.devices:
-        management_sensors.extend([
-            DeviceRoleSensor(hub, device),
-            DeviceZoneIndexSensor(hub, device),
-            DeviceConfigurationSensor(hub, device)
-        ])
-
-    # Add zone summary sensors (one per house)
-    houses_processed = set()
-    for device in hub.devices:
-        house_id = getattr(device, 'house_id', None)
-        if house_id and house_id not in houses_processed:
-            management_sensors.append(ZoneConfigurationSummarySensor(hub, house_id))
-            houses_processed.add(house_id)
 
     async_add_entities(management_sensors)
 
@@ -100,17 +84,23 @@ class AmbientikaManagementSensor(CoordinatorEntity, Entity):
                 "has_real_zones": zones_info.get("has_real_zones", False),
                 "sync_zones_to_floors": sync_zones_to_floors,
                 "sync_rooms_to_areas": sync_rooms_to_areas,
-                "integration_mode": "zone_based" if zones_info.get("has_real_zones") else "room_based",
+                "integration_mode": "zone_based"
+                if zones_info.get("has_real_zones")
+                else "room_based",
                 "sync_controls": {
                     "zones_to_floors_switch": f"switch.{DOMAIN}_sync_zones_to_floors",
                     "rooms_to_areas_switch": f"switch.{DOMAIN}_sync_rooms_to_areas",
-                    "description": "Use the toggle switches to control synchronization settings"
+                    "description": "Use the toggle switches to control synchronization settings",
                 },
                 "configuration": {
                     "auto_sync_enabled": self._config.get("auto_sync_zones", True),
-                    "create_missing_areas": self._config.get("create_missing_areas", True),
-                    "create_missing_floors": self._config.get("create_missing_floors", True),
-                }
+                    "create_missing_areas": self._config.get(
+                        "create_missing_areas", True
+                    ),
+                    "create_missing_floors": self._config.get(
+                        "create_missing_floors", True
+                    ),
+                },
             }
 
         except Exception as e:
@@ -128,8 +118,8 @@ class AmbientikaManagementSensor(CoordinatorEntity, Entity):
 
         for device in self.coordinator.data:
             try:
-                zone_index = getattr(device, 'zone_index', 0)
-                room_id = getattr(device, 'room_id', None)
+                zone_index = getattr(device, "zone_index", 0)
+                room_id = getattr(device, "room_id", None)
 
                 zones.add(zone_index)
                 if room_id:
@@ -144,7 +134,7 @@ class AmbientikaManagementSensor(CoordinatorEntity, Entity):
         return {
             "zone_count": len(zones),
             "room_count": len(rooms),
-            "has_real_zones": has_real_zones
+            "has_real_zones": has_real_zones,
         }
 
 
@@ -198,7 +188,7 @@ class DeviceRoleSensor(DiagnosticSensorBase):
     def state(self) -> str | None:
         """Return the device role."""
         try:
-            role = getattr(self._device, 'role', None)
+            role = getattr(self._device, "role", None)
             if role:
                 return role.title()
             return "Unknown"
@@ -212,7 +202,7 @@ class DeviceRoleSensor(DiagnosticSensorBase):
         return {
             "device_serial": self._serial,
             "device_name": self._device.name,
-            "raw_role": getattr(self._device, 'role', None),
+            "raw_role": getattr(self._device, "role", None),
         }
 
 
@@ -232,7 +222,7 @@ class DeviceZoneIndexSensor(DiagnosticSensorBase):
     def state(self) -> int | None:
         """Return the zone index."""
         try:
-            zone_index = getattr(self._device, 'zone_index', None)
+            zone_index = getattr(self._device, "zone_index", None)
             return zone_index if zone_index is not None else 0
         except Exception as e:
             LOGGER.error(f"Error getting zone index for {self._serial}: {e}")
@@ -244,7 +234,7 @@ class DeviceZoneIndexSensor(DiagnosticSensorBase):
         return {
             "device_serial": self._serial,
             "device_name": self._device.name,
-            "room_id": getattr(self._device, 'room_id', None),
+            "room_id": getattr(self._device, "room_id", None),
         }
 
 
@@ -264,8 +254,8 @@ class DeviceConfigurationSensor(DiagnosticSensorBase):
     def state(self) -> str:
         """Return a summary of the device configuration."""
         try:
-            role = getattr(self._device, 'role', 'Unknown')
-            zone_index = getattr(self._device, 'zone_index', 0)
+            role = getattr(self._device, "role", "Unknown")
+            zone_index = getattr(self._device, "zone_index", 0)
             return f"Zone {zone_index} - {role.title()}"
         except Exception as e:
             LOGGER.error(f"Error getting configuration for {self._serial}: {e}")
@@ -278,16 +268,18 @@ class DeviceConfigurationSensor(DiagnosticSensorBase):
             return {
                 "device_serial": self._serial,
                 "device_name": self._device.name,
-                "device_id": getattr(self._device, 'id', None),
-                "device_type": getattr(self._device, 'device_type', None),
-                "role": getattr(self._device, 'role', None),
-                "zone_index": getattr(self._device, 'zone_index', None),
-                "room_id": getattr(self._device, 'room_id', None),
-                "user_id": getattr(self._device, 'user_id', None),
-                "installation": getattr(self._device, 'installation', None),
+                "device_id": getattr(self._device, "id", None),
+                "device_type": getattr(self._device, "device_type", None),
+                "role": getattr(self._device, "role", None),
+                "zone_index": getattr(self._device, "zone_index", None),
+                "room_id": getattr(self._device, "room_id", None),
+                "user_id": getattr(self._device, "user_id", None),
+                "installation": getattr(self._device, "installation", None),
             }
         except Exception as e:
-            LOGGER.error(f"Error getting configuration attributes for {self._serial}: {e}")
+            LOGGER.error(
+                f"Error getting configuration attributes for {self._serial}: {e}"
+            )
             return {}
 
 
@@ -345,28 +337,24 @@ class ZoneConfigurationSummarySensor(CoordinatorEntity, Entity):
 
         for device in self.coordinator.data:
             try:
-                zone_index = getattr(device, 'zone_index', 0)
-                role = getattr(device, 'role', 'Unknown')
+                zone_index = getattr(device, "zone_index", 0)
+                role = getattr(device, "role", "Unknown")
 
                 if zone_index not in zones:
-                    zones[zone_index] = {
-                        'devices': [],
-                        'master': None,
-                        'slaves': []
-                    }
+                    zones[zone_index] = {"devices": [], "master": None, "slaves": []}
 
                 device_info = {
-                    'name': device.name,
-                    'serial': device.serial_number,
-                    'role': role
+                    "name": device.name,
+                    "serial": device.serial_number,
+                    "role": role,
                 }
 
-                zones[zone_index]['devices'].append(device_info)
+                zones[zone_index]["devices"].append(device_info)
 
-                if role.lower() == 'master':
-                    zones[zone_index]['master'] = device_info
-                elif role.lower() in ['slaveoppositemaster', 'slaveequalmaster']:
-                    zones[zone_index]['slaves'].append(device_info)
+                if role.lower() == "master":
+                    zones[zone_index]["master"] = device_info
+                elif role.lower() in ["slaveoppositemaster", "slaveequalmaster"]:
+                    zones[zone_index]["slaves"].append(device_info)
 
             except Exception as e:
                 LOGGER.warning(f"Error processing device {device.serial_number}: {e}")
@@ -386,17 +374,21 @@ class ZoneConfigurationSummarySensor(CoordinatorEntity, Entity):
             attributes = {
                 "zone_count": len(zones),
                 "total_devices": len(self.coordinator.data),
-                "zones": {}
+                "zones": {},
             }
 
             for zone_index, zone_data in zones.items():
                 attributes["zones"][f"zone_{zone_index}"] = {
-                    "device_count": len(zone_data['devices']),
-                    "master_device": zone_data['master']['name'] if zone_data['master'] else None,
-                    "master_serial": zone_data['master']['serial'] if zone_data['master'] else None,
-                    "slave_count": len(zone_data['slaves']),
-                    "slave_devices": [slave['name'] for slave in zone_data['slaves']],
-                    "all_devices": [dev['name'] for dev in zone_data['devices']]
+                    "device_count": len(zone_data["devices"]),
+                    "master_device": zone_data["master"]["name"]
+                    if zone_data["master"]
+                    else None,
+                    "master_serial": zone_data["master"]["serial"]
+                    if zone_data["master"]
+                    else None,
+                    "slave_count": len(zone_data["slaves"]),
+                    "slave_devices": [slave["name"] for slave in zone_data["slaves"]],
+                    "all_devices": [dev["name"] for dev in zone_data["devices"]],
                 }
 
             return attributes
@@ -448,15 +440,17 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
     async def async_update_zone_data(self) -> None:
         """Fetch detailed zone data from the API."""
         try:
-            # Use the existing client from the hub
-            if hasattr(self.coordinator, 'client') and self.coordinator.client:
-                api_client = self.coordinator.client._api_client
+            # Use the existing client from the coordinator
+            if hasattr(self.coordinator, "client") and self.coordinator.client:
+                api_client = self.coordinator.client
                 if api_client:
                     # Fetch houses with complete zone information
-                    houses_result = await api_client.houses()
+                    houses_result = await api_client.async_get_houses()
                     if houses_result:
-                        self._zone_data = houses_result.unwrap() if hasattr(houses_result, 'unwrap') else houses_result
-                        LOGGER.debug(f"Fetched zone data: {len(self._zone_data) if self._zone_data else 0} houses")
+                        self._zone_data = houses_result
+                        LOGGER.debug(
+                            f"Fetched zone data: {len(self._zone_data) if self._zone_data else 0} houses"
+                        )
         except Exception as e:
             LOGGER.error(f"Error fetching zone data: {e}")
             self._zone_data = None
@@ -472,35 +466,35 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
         # Group devices by zone
         for device in self.coordinator.data:
             try:
-                zone_index = getattr(device, 'zone_index', 0)
-                role = getattr(device, 'role', 'Unknown')
-                room_id = getattr(device, 'room_id', None)
+                zone_index = getattr(device, "zone_index", 0)
+                role = getattr(device, "role", "Unknown")
+                room_id = getattr(device, "room_id", None)
 
                 if zone_index not in zones:
                     zones[zone_index] = {
-                        'master': None,
-                        'slaves': [],
-                        'rooms': set(),
-                        'device_count': 0
+                        "master": None,
+                        "slaves": [],
+                        "rooms": set(),
+                        "device_count": 0,
                     }
 
                 device_info = {
-                    'name': device.name,
-                    'serial': device.serial_number,
-                    'role': role,
-                    'room_id': room_id,
-                    'device_type': getattr(device, 'device_type', 'Unknown'),
-                    'installation': getattr(device, 'installation', 'Unknown')
+                    "name": device.name,
+                    "serial": device.serial_number,
+                    "role": role,
+                    "room_id": room_id,
+                    "device_type": getattr(device, "device_type", "Unknown"),
+                    "installation": getattr(device, "installation", "Unknown"),
                 }
 
-                zones[zone_index]['device_count'] += 1
-                zones[zone_index]['rooms'].add(room_id)
+                zones[zone_index]["device_count"] += 1
+                zones[zone_index]["rooms"].add(room_id)
                 device_count += 1
 
-                if role.lower() == 'master':
-                    zones[zone_index]['master'] = device_info
-                elif role.lower() in ['slave', 'slaveequalmaster']:
-                    zones[zone_index]['slaves'].append(device_info)
+                if role.lower() == "master":
+                    zones[zone_index]["master"] = device_info
+                elif role.lower() in ["slave", "slaveequalmaster"]:
+                    zones[zone_index]["slaves"].append(device_info)
 
             except Exception as e:
                 LOGGER.warning(f"Error processing device {device.serial_number}: {e}")
@@ -508,12 +502,12 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
 
         # Convert rooms set to list for JSON serialization
         for zone in zones.values():
-            zone['rooms'] = list(zone['rooms'])
+            zone["rooms"] = list(zone["rooms"])
 
         return {
             "total_zones": len(zones),
             "total_devices": device_count,
-            "zones": zones
+            "zones": zones,
         }
 
     def _get_house_zone_info(self) -> dict[str, Any]:
@@ -524,13 +518,13 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
         house_zones = {}
         try:
             for house in self._zone_data:
-                if hasattr(house, 'zones') and house.zones:
+                if hasattr(house, "zones") and house.zones:
                     house_zones[house.name] = {
-                        'house_id': house.id,
-                        'has_zones': getattr(house, 'has_zones', False),
-                        'zones': house.zones,
-                        'address': getattr(house, 'address', ''),
-                        'room_count': len(getattr(house, 'rooms', []))
+                        "house_id": house.id,
+                        "has_zones": getattr(house, "has_zones", False),
+                        "zones": house.zones,
+                        "address": getattr(house, "address", ""),
+                        "room_count": len(getattr(house, "rooms", [])),
                     }
         except Exception as e:
             LOGGER.error(f"Error processing house zone info: {e}")
@@ -547,26 +541,30 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
             # Build master-slave relationships
             relationships = {}
             for zone_id, zone_data in zone_config["zones"].items():
-                master = zone_data.get('master')
-                slaves = zone_data.get('slaves', [])
+                master = zone_data.get("master")
+                slaves = zone_data.get("slaves", [])
 
                 if master:
                     relationships[f"zone_{zone_id}"] = {
-                        "master_device": master['name'],
-                        "master_serial": master['serial'],
+                        "master_device": master["name"],
+                        "master_serial": master["serial"],
                         "slave_count": len(slaves),
-                        "slaves": [slave['name'] for slave in slaves],
-                        "room_coverage": len(zone_data.get('rooms', [])),
-                        "total_devices": zone_data.get('device_count', 0)
+                        "slaves": [slave["name"] for slave in slaves],
+                        "room_coverage": len(zone_data.get("rooms", [])),
+                        "total_devices": zone_data.get("device_count", 0),
                     }
 
             # Configuration recommendations
             recommendations = []
             for zone_id, zone_data in zone_config["zones"].items():
-                if not zone_data.get('master'):
-                    recommendations.append(f"Zone {zone_id}: No master device configured")
-                elif len(zone_data.get('slaves', [])) == 0:
-                    recommendations.append(f"Zone {zone_id}: No slave devices - check if zone configuration is complete")
+                if not zone_data.get("master"):
+                    recommendations.append(
+                        f"Zone {zone_id}: No master device configured"
+                    )
+                elif len(zone_data.get("slaves", [])) == 0:
+                    recommendations.append(
+                        f"Zone {zone_id}: No slave devices - check if zone configuration is complete"
+                    )
 
             return {
                 "configuration_summary": zone_config,
@@ -574,12 +572,18 @@ class ZoneManagementSensor(CoordinatorEntity, SensorEntity):
                 "master_slave_relationships": relationships,
                 "configuration_status": "OK" if not recommendations else "Issues Found",
                 "recommendations": recommendations,
-                "last_updated": self.coordinator.last_update_time.isoformat() if self.coordinator.last_update_time else None,
+                "last_updated": self.coordinator.last_update_time.isoformat()
+                if self.coordinator.last_update_time
+                else None,
                 "api_integration": {
-                    "total_api_devices": len(self.coordinator.data) if self.coordinator.data else 0,
-                    "connection_status": "Connected" if self.coordinator.data else "Disconnected",
-                    "data_source": "Ambientika Cloud API"
-                }
+                    "total_api_devices": len(self.coordinator.data)
+                    if self.coordinator.data
+                    else 0,
+                    "connection_status": "Connected"
+                    if self.coordinator.data
+                    else "Disconnected",
+                    "data_source": "Ambientika Cloud API",
+                },
             }
 
         except Exception as e:

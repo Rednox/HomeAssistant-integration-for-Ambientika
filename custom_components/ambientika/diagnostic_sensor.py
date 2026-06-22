@@ -6,7 +6,7 @@ for Ambientika devices, showing master/slave relationships and zone assignments.
 
 from __future__ import annotations
 
-from ambientika_py import Device
+from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import Entity, EntityCategory
 from homeassistant.config_entries import ConfigEntry
@@ -52,7 +52,7 @@ class DiagnosticSensorBase(CoordinatorEntity, Entity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = False
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the diagnostic sensor."""
         super().__init__(coordinator)
         self._device = device
@@ -87,7 +87,7 @@ class DeviceRoleSensor(DiagnosticSensorBase):
     _attr_name = "Device Role"
     _attr_icon = "mdi:account-supervisor"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_device_role"
@@ -122,7 +122,7 @@ class DeviceZoneIndexSensor(DiagnosticSensorBase):
     _attr_name = "Zone Index"
     _attr_icon = "mdi:home-group"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_zone_index"
@@ -154,7 +154,7 @@ class DeviceConfigurationSensor(DiagnosticSensorBase):
     _attr_name = "Configuration"
     _attr_icon = "mdi:cog-outline"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_configuration"
@@ -312,7 +312,7 @@ class ZoneMasterDeviceNameSensor(DiagnosticSensorBase):
     _attr_name = "Zone Master Device"
     _attr_icon = "mdi:account-supervisor"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_zone_master_device_name"

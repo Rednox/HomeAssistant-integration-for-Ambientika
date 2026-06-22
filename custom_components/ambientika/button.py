@@ -9,15 +9,14 @@ References:
 
 from __future__ import annotations
 
-from ambientika_py import Device
+from typing import Any
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from returns.result import Failure, Success
-
+from .api import Failure, Success
 from .const import DOMAIN, LOGGER
 from .hub import AmbientikaHub
 
@@ -47,7 +46,7 @@ class FilterResetButton(ButtonEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "filter_reset"
 
-    def __init__(self, device: Device, hub: AmbientikaHub) -> None:
+    def __init__(self, device: Any, hub: AmbientikaHub) -> None:
         """Initialize the button."""
         self._device = device
         self._hub = hub
@@ -75,18 +74,19 @@ class FilterResetButton(ButtonEntity):
         response = await self._device.api.get(
             "device/reset-filter", {"deviceSerialNumber": self._device.serial_number}
         )
-        match response:
-            case Success(data):
-                LOGGER.debug(
-                    "[%s] press %s: success. %s",
-                    "button",
-                    self._device.serial_number,
-                    data,
-                )
-            case Failure(error):
-                LOGGER.error(
-                    "[%s] press %s: failed. %s",
-                    "button",
-                    self._device.serial_number,
-                    error,
-                )
+        if isinstance(response, Success):
+            LOGGER.debug(
+                "[%s] press %s: success. %s",
+                "button",
+                self._device.serial_number,
+                response.unwrap(),
+            )
+            return
+
+        if isinstance(response, Failure):
+            LOGGER.error(
+                "[%s] press %s: failed. %s",
+                "button",
+                self._device.serial_number,
+                response.failure(),
+            )
