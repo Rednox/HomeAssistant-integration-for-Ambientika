@@ -480,10 +480,6 @@ class ZoneMasterDeviceSelectBase(CoordinatorEntity, SelectEntity):
                 "Applying house device configuration using /Device/apply-config endpoint"
             )
 
-            # Get device serial numbers for role updates
-            new_master_serial = new_master_device.serial_number
-            old_master_serial = old_master_device.serial_number
-
             # Ensure we have API client access
             if (
                 not hasattr(self.coordinator.client, "_api_client")
@@ -866,7 +862,6 @@ class ZoneMasterDeviceSelectBase(CoordinatorEntity, SelectEntity):
         """Try alternative methods for updating device roles."""
         try:
             LOGGER.debug("Attempting alternative role update methods")
-            api_client = self.coordinator.client
 
             # Method 1: Try individual device role updates
             LOGGER.debug("Method 1: Individual device role updates")

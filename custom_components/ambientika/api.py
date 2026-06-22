@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import aiohttp
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 from .const import DEFAULT_HOST
@@ -84,8 +84,8 @@ class AmbientikaApiClient:
         self._session: aiohttp.ClientSession | None = None
 
         # Cache for houses and devices
-        self.houses: list[dict] = []
-        self.devices: list[dict] = []
+        self._houses_cache: list[dict] = []
+        self._devices_cache: list[dict] = []
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
@@ -106,7 +106,7 @@ class AmbientikaApiClient:
         if (
             self._token
             and self._token_expires
-            and self._token_expires > datetime.now() + timedelta(hours=1)
+            and self._token_expires > datetime.now(UTC) + timedelta(hours=1)
         ):
             return True
 
@@ -139,7 +139,7 @@ class AmbientikaApiClient:
                     if expires_str:
                         self._token_expires = datetime.fromisoformat(
                             expires_str.replace("Z", "+00:00")
-                        ).replace(tzinfo=None)
+                        )
 
                     if self._token:
                         LOGGER.info(
@@ -227,7 +227,7 @@ class AmbientikaApiClient:
         try:
             houses = await self._make_authenticated_request("GET", "House/houses")
             if houses:
-                self.houses = houses
+                self._houses_cache = houses
                 LOGGER.debug("Retrieved %d houses", len(houses))
                 return houses
             else:
@@ -242,10 +242,10 @@ class AmbientikaApiClient:
         try:
             # If no house_id provided, use the first house
             if house_id is None:
-                if not self.houses:
+                if not self._houses_cache:
                     await self.async_get_houses()
-                if self.houses:
-                    house_id = self.houses[0]["id"]
+                if self._houses_cache:
+                    house_id = self._houses_cache[0]["id"]
                 else:
                     LOGGER.error("No houses available to get devices from")
                     return []
@@ -254,7 +254,7 @@ class AmbientikaApiClient:
                 "GET", "House/house-devices", params={"houseId": house_id}
             )
             if devices:
-                self.devices = devices
+                self._devices_cache = devices
                 LOGGER.debug(
                     "Retrieved %d devices for house %s", len(devices), house_id
                 )

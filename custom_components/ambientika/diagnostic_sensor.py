@@ -312,7 +312,7 @@ class ZoneMasterDeviceNameSensor(DiagnosticSensorBase):
     _attr_name = "Zone Master Device"
     _attr_icon = "mdi:account-supervisor"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: Any) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_zone_master_device_name"

@@ -13,10 +13,11 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -28,6 +29,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
 from .hub import AmbientikaHub
@@ -37,6 +39,7 @@ SYNC_INTERVAL = timedelta(minutes=15)  # How often to check for sync
 ZONE_PREFIX = "ambientika_zone_"
 FLOOR_PREFIX = "ambientika_floor_"
 DEFAULT_FLOOR_NAME = "Ground Floor"
+_MISSING = object()
 
 
 @dataclass
@@ -101,6 +104,7 @@ class AmbientikaZoneSync:
         self._device_mappings: dict[str, DeviceMappingInfo] = {}
         self._sync_in_progress = False
         self._last_full_sync: datetime | None = None
+        self._periodic_sync_lock = asyncio.Lock()
 
         # Configuration
         self._auto_sync_enabled = config.get("auto_sync_zones", True)
@@ -114,6 +118,45 @@ class AmbientikaZoneSync:
         self._logger.info(
             "Zone sync manager initialized with auto_sync=%s", self._auto_sync_enabled
         )
+
+    def _normalize_payload_list(
+        self,
+        value: Any,
+        *,
+        field_name: str,
+        house_id: Any,
+        house_name: str,
+        context: str,
+    ) -> list[Any]:
+        """Normalize list-like payload values and warn on malformed data."""
+        if value is _MISSING:
+            return []
+
+        if isinstance(value, list):
+            return value
+
+        if isinstance(value, tuple):
+            return list(value)
+
+        self._logger.warning(
+            "Malformed house payload: house_id=%s house_name=%s field=%s context=%s expected=list got=%s",
+            house_id,
+            house_name,
+            field_name,
+            context,
+            type(value).__name__,
+        )
+        return []
+
+    def _coerce_utc_datetime(self, value: datetime | None) -> datetime | None:
+        """Return a timezone-aware UTC datetime for comparisons."""
+        if value is None:
+            return None
+
+        if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+            return value.replace(tzinfo=UTC)
+
+        return value.astimezone(UTC)
 
     async def async_initialize(self) -> None:
         """Initialize the sync system."""
@@ -172,7 +215,7 @@ class AmbientikaZoneSync:
             self._logger.info("Configuration changed, triggering zone re-sync...")
             await self.async_sync_zones()
 
-    async def _build_zone_mappings(self) -> None:
+    async def _build_zone_mappings(self) -> None:  # noqa: C901
         """Build zone mappings from Ambientika data."""
         self._zone_mappings.clear()
 
@@ -200,14 +243,38 @@ class AmbientikaZoneSync:
                         # Handle dictionary format (from zone_data)
                         house_id = house_data.get("id")
                         house_name = house_data.get("name", "Unknown House")
-                        zones = house_data.get("zones", [])
-                        house_rooms = house_data.get("rooms", [])
+                        zones = self._normalize_payload_list(
+                            house_data.get("zones", _MISSING),
+                            field_name="zones",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="house",
+                        )
+                        house_rooms = self._normalize_payload_list(
+                            house_data.get("rooms", _MISSING),
+                            field_name="rooms",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="house",
+                        )
                     else:
                         # Handle object format (from API)
                         house_id = getattr(house_data, "id", None)
                         house_name = getattr(house_data, "name", "Unknown House")
-                        zones = getattr(house_data, "zones", [])
-                        house_rooms = getattr(house_data, "rooms", [])
+                        zones = self._normalize_payload_list(
+                            getattr(house_data, "zones", _MISSING),
+                            field_name="zones",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="house",
+                        )
+                        house_rooms = self._normalize_payload_list(
+                            getattr(house_data, "rooms", _MISSING),
+                            field_name="rooms",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="house",
+                        )
 
                     self._logger.debug(
                         f"Processing house {house_name} with {len(zones)} zones"
@@ -223,11 +290,23 @@ class AmbientikaZoneSync:
                             if isinstance(zone, dict):
                                 zone_id = zone.get("id")
                                 zone_name = zone.get("name", f"Zone {zone_id}")
-                                zone_rooms = zone.get("rooms", [])
+                                zone_rooms = self._normalize_payload_list(
+                                    zone.get("rooms", _MISSING),
+                                    field_name="zones[].rooms",
+                                    house_id=house_id,
+                                    house_name=house_name,
+                                    context=f"zone:{zone_id}",
+                                )
                             else:
                                 zone_id = getattr(zone, "id", None)
                                 zone_name = getattr(zone, "name", f"Zone {zone_id}")
-                                zone_rooms = getattr(zone, "rooms", [])
+                                zone_rooms = self._normalize_payload_list(
+                                    getattr(zone, "rooms", _MISSING),
+                                    field_name="zones[].rooms",
+                                    house_id=house_id,
+                                    house_name=house_name,
+                                    context=f"zone:{zone_id}",
+                                )
 
                             self._logger.debug(
                                 f"Processing zone {zone_id} ({zone_name}) with {len(zone_rooms)} rooms"
@@ -238,11 +317,23 @@ class AmbientikaZoneSync:
                                 if isinstance(room, dict):
                                     room_id = room.get("id")
                                     room_name = room.get("name", "Unknown Room")
-                                    room_devices = room.get("devices", [])
+                                    room_devices = self._normalize_payload_list(
+                                        room.get("devices", _MISSING),
+                                        field_name="rooms[].devices",
+                                        house_id=house_id,
+                                        house_name=house_name,
+                                        context=f"room:{room_id}",
+                                    )
                                 else:
                                     room_id = getattr(room, "id", None)
                                     room_name = getattr(room, "name", "Unknown Room")
-                                    room_devices = getattr(room, "devices", [])
+                                    room_devices = self._normalize_payload_list(
+                                        getattr(room, "devices", _MISSING),
+                                        field_name="rooms[].devices",
+                                        house_id=house_id,
+                                        house_name=house_name,
+                                        context=f"room:{room_id}",
+                                    )
 
                                 # Track rooms for area creation
                                 room_data[room_id] = {
@@ -281,11 +372,23 @@ class AmbientikaZoneSync:
                             if isinstance(room, dict):
                                 room_id = room.get("id")
                                 room_name = room.get("name", "Unknown Room")
-                                room_devices = room.get("devices", [])
+                                room_devices = self._normalize_payload_list(
+                                    room.get("devices", _MISSING),
+                                    field_name="rooms[].devices",
+                                    house_id=house_id,
+                                    house_name=house_name,
+                                    context=f"room:{room_id}",
+                                )
                             else:
                                 room_id = getattr(room, "id", None)
                                 room_name = getattr(room, "name", "Unknown Room")
-                                room_devices = getattr(room, "devices", [])
+                                room_devices = self._normalize_payload_list(
+                                    getattr(room, "devices", _MISSING),
+                                    field_name="rooms[].devices",
+                                    house_id=house_id,
+                                    house_name=house_name,
+                                    context=f"room:{room_id}",
+                                )
 
                             room_data[room_id] = {
                                 "name": room_name,
@@ -416,7 +519,7 @@ class AmbientikaZoneSync:
         self._sync_in_progress = True
         sync_results = {
             "status": "success",
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": dt_util.utcnow().isoformat(),
             "floors_created": 0,
             "areas_created": 0,
             "devices_assigned": 0,
@@ -444,7 +547,7 @@ class AmbientikaZoneSync:
             sync_results["devices_assigned"] = devices_assigned
 
             # Update sync timestamp
-            self._last_full_sync = datetime.now()
+            self._last_full_sync = dt_util.utcnow()
             for mapping in self._zone_mappings.values():
                 mapping.last_synced = self._last_full_sync
 
@@ -478,16 +581,40 @@ class AmbientikaZoneSync:
             zone_names = {}
             if hasattr(self.hub, "zone_data") and self.hub.zone_data:
                 for house_data in self.hub.zone_data:
-                    zones = house_data.get("zones", [])
+                    house_id = house_data.get("id") if isinstance(house_data, dict) else None
+                    house_name = (
+                        house_data.get("name", "Unknown House")
+                        if isinstance(house_data, dict)
+                        else "Unknown House"
+                    )
+                    zones = self._normalize_payload_list(
+                        house_data.get("zones", _MISSING),
+                        field_name="zones",
+                        house_id=house_id,
+                        house_name=house_name,
+                        context="floor_sync",
+                    )
                     for zone in zones:
                         zone_name = zone.get(
                             "name", f"Zone {zone.get('id', 'Unknown')}"
                         )
-                        rooms = zone.get("rooms", [])
+                        rooms = self._normalize_payload_list(
+                            zone.get("rooms", _MISSING),
+                            field_name="zones[].rooms",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="floor_sync",
+                        )
 
                         # Extract zone indices from devices in this zone
                         for room in rooms:
-                            devices = room.get("devices", [])
+                            devices = self._normalize_payload_list(
+                                room.get("devices", _MISSING),
+                                field_name="rooms[].devices",
+                                house_id=house_id,
+                                house_name=house_name,
+                                context="floor_sync",
+                            )
                             for device in devices:
                                 zone_index = device.get("zoneIndex")
                                 if zone_index is not None:
@@ -555,8 +682,6 @@ class AmbientikaZoneSync:
                 else:
                     floor_name = f"Zone {zone_id}" if zone_id != 0 else "Ground Floor"
 
-                floor_id = f"{ZONE_PREFIX}floor_{zone_id}"
-
                 # Check if floor already exists (by name to avoid duplicates)
                 existing_floor = None
                 for floor in self.floor_registry.floors.values():
@@ -616,16 +741,40 @@ class AmbientikaZoneSync:
             zone_names = {}
             if hasattr(self.hub, "zone_data") and self.hub.zone_data:
                 for house_data in self.hub.zone_data:
-                    zones = house_data.get("zones", [])
+                    house_id = house_data.get("id") if isinstance(house_data, dict) else None
+                    house_name = (
+                        house_data.get("name", "Unknown House")
+                        if isinstance(house_data, dict)
+                        else "Unknown House"
+                    )
+                    zones = self._normalize_payload_list(
+                        house_data.get("zones", _MISSING),
+                        field_name="zones",
+                        house_id=house_id,
+                        house_name=house_name,
+                        context="area_sync",
+                    )
                     for zone in zones:
                         zone_name = zone.get(
                             "name", f"Zone {zone.get('id', 'Unknown')}"
                         )
-                        rooms = zone.get("rooms", [])
+                        rooms = self._normalize_payload_list(
+                            zone.get("rooms", _MISSING),
+                            field_name="zones[].rooms",
+                            house_id=house_id,
+                            house_name=house_name,
+                            context="area_sync",
+                        )
 
                         # Extract zone indices from devices in this zone
                         for room in rooms:
-                            devices = room.get("devices", [])
+                            devices = self._normalize_payload_list(
+                                room.get("devices", _MISSING),
+                                field_name="rooms[].devices",
+                                house_id=house_id,
+                                house_name=house_name,
+                                context="area_sync",
+                            )
                             for device in devices:
                                 zone_index = device.get("zoneIndex")
                                 if zone_index is not None:
@@ -751,7 +900,7 @@ class AmbientikaZoneSync:
         devices_assigned = 0
 
         try:
-            for serial, device_mapping in self._device_mappings.items():
+            for _serial, device_mapping in self._device_mappings.items():
                 if not device_mapping.ha_device_id:
                     continue
 
@@ -787,7 +936,7 @@ class AmbientikaZoneSync:
                             device_mapping.ha_device_id, area_id=target_area_id
                         )
                         device_mapping.ha_area_id = target_area_id
-                        device_mapping.last_synced = datetime.now()
+                        device_mapping.last_synced = dt_util.utcnow()
                         devices_assigned += 1
 
                         if device_mapping.ambientika_zone_id != 0:
@@ -819,34 +968,41 @@ class AmbientikaZoneSync:
     async def _periodic_sync(self, now: datetime) -> None:
         """Perform periodic sync check."""
         try:
-            if self._sync_in_progress:
+            if self._periodic_sync_lock.locked() or self._sync_in_progress:
                 return
 
-            # Check if we need to sync (e.g., if hub data has changed)
-            needs_sync = False
+            async with self._periodic_sync_lock:
+                # Check if we need to sync (e.g., if hub data has changed)
+                needs_sync = False
 
-            # Simple check: see if we have new devices
-            current_device_count = len(self.hub.devices)
-            mapped_device_count = len(self._device_mappings)
+                # Simple check: see if we have new devices
+                current_device_count = len(self.hub.devices)
+                mapped_device_count = len(self._device_mappings)
 
-            if current_device_count != mapped_device_count:
-                needs_sync = True
-                self._logger.info("Device count changed, triggering sync")
-
-            # Check if it's been a while since last sync
-            if self._last_full_sync:
-                time_since_sync = now - self._last_full_sync
-                if time_since_sync > timedelta(hours=24):
+                if current_device_count != mapped_device_count:
                     needs_sync = True
-                    self._logger.info("Daily sync interval reached")
-            else:
-                needs_sync = True
+                    self._logger.info("Device count changed, triggering sync")
 
-            if needs_sync:
-                await self.async_sync_zones()
+                # Check if it's been a while since last sync
+                if self._last_full_sync:
+                    now_utc = self._coerce_utc_datetime(now)
+                    last_sync_utc = self._coerce_utc_datetime(self._last_full_sync)
+
+                    if now_utc is None or last_sync_utc is None:
+                        needs_sync = True
+                    else:
+                        time_since_sync = now_utc - last_sync_utc
+                        if time_since_sync > timedelta(hours=24):
+                            needs_sync = True
+                            self._logger.info("Daily sync interval reached")
+                else:
+                    needs_sync = True
+
+                if needs_sync:
+                    await self.async_sync_zones()
 
         except Exception as e:
-            self._logger.error("Error in periodic sync: %s", e)
+            self._logger.error("Error in periodic sync: %s", e, exc_info=True)
 
     def get_sync_status(self) -> dict[str, Any]:
         """Get current sync status."""

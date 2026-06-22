@@ -132,8 +132,8 @@ POST /Device/apply-config
 
 #### Management Entities (integration-wide)
 
-- **Management Sensors**: Sync Management, Zone Management, Zone Configuration Summary
-- **Diagnostic Sensors**: Device Role, Zone Index, Configuration per device
+- **Management Sensors**: Sync Management, Zone Management
+- **Diagnostic Sensors**: Device Role, Zone Index, Configuration, Zone Master Device Name per device; Zone Configuration Summary per house
 - **Switches**: Sync Zones to Floors, Sync Rooms to Areas
 - **Zone Sync Sensor**: Synchronization status and control
 
@@ -282,7 +282,42 @@ Contributions are welcome! Please read the [Contribution Guidelines](CONTRIBUTIN
 
 1. Clone the repository
 2. Set up a development environment with Home Assistant
-3. Install dependencies: `ambientika_py`, `returns`
+3. Install dependencies: `pip install -r requirements.txt`
+
+#### Test the Integration with Docker
+
+Use a local Home Assistant container with the repository `config/` directory.
+
+1. Prepare the custom component in the test config:
+
+   ```bash
+   mkdir -p config/custom_components
+   rsync -a --delete custom_components/ambientika/ config/custom_components/ambientika/
+   ```
+
+2. Start Home Assistant in Docker:
+
+   ```bash
+   docker run --name ambientika-ha-test --rm -it \
+     -p 8123:8123 \
+     -v "$(pwd)/config:/config" \
+     ghcr.io/home-assistant/home-assistant:stable
+   ```
+
+3. Open `http://localhost:8123` and complete the onboarding flow if needed.
+4. Go to **Settings → Devices & Services → Add Integration** and add **Ambientika for Home Assistant**.
+5. Enter your Ambientika credentials and verify entities are created (sensors/selects/buttons).
+6. Validate behavior:
+   - Change a select value (fan/mode/humidity/light sensor) and verify device state updates.
+   - Trigger `ambientika.refresh_devices` from **Developer Tools → Services**.
+   - Check logs for `custom_components.ambientika` warnings/errors.
+
+When you change code, sync files again and restart the container.
+
+```bash
+rsync -a --delete custom_components/ambientika/ config/custom_components/ambientika/
+docker restart ambientika-ha-test
+```
 
 #### Setting Up Debug Credentials
 
@@ -386,7 +421,16 @@ For detailed endpoint documentation and usage examples, see `docs/API_REFERENCE.
 
 ## Version History
 
-### v1.2.0 (Current)
+### v1.2.1 (Current)
+
+- **Runtime Stabilization**: UTC-aware datetime handling in periodic sync and token expiry
+- **Entity Registration Cleanup**: Removed duplicate diagnostic sensor creation path from management platform
+- **Null-Safe Zone Parsing**: Tolerates missing zones/rooms/devices in API payloads with structured warnings
+- **API Client Fix**: Resolved `houses()` method shadowing by cache attributes
+- **Lint Cleanup**: Fixed pre-existing F821/F841 issues
+- **Regression Tests**: Added focused tests for all blocker fixes
+
+### v1.2.0
 
 - **Zone-Aware Master Data Consumption**: Complete implementation
 - **Zone Role Consistency**: API payload consistency fixes

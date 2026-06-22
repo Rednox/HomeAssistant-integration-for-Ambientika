@@ -30,24 +30,6 @@ async def async_setup_entry(
         ZoneManagementSensor(hub, entry.data),
     ]
 
-    # Add diagnostic sensors for each device
-    for device in hub.devices:
-        management_sensors.extend(
-            [
-                DeviceRoleSensor(hub, device),
-                DeviceZoneIndexSensor(hub, device),
-                DeviceConfigurationSensor(hub, device),
-            ]
-        )
-
-    # Add zone summary sensors (one per house)
-    houses_processed = set()
-    for device in hub.devices:
-        house_id = getattr(device, "house_id", None)
-        if house_id and house_id not in houses_processed:
-            management_sensors.append(ZoneConfigurationSummarySensor(hub, house_id))
-            houses_processed.add(house_id)
-
     async_add_entities(management_sensors)
 
 
