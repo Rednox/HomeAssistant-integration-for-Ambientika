@@ -1,289 +1,399 @@
-"""API Client.
+"""API client for Ambientika devices using direct HTTP requests.
 
-This uses https://pypi.org/project/ambientika/ as a facade.
-Ambientika API: https://app.ambientika.eu:4521/swagger/index.html.
+This module provides a modern async API client for Ambientika air purifiers,
+replacing the outdated ambientika_py library. Uses direct HTTP calls based on
+the official API specification.
 """
 
-import logging
-import asyncio
+from __future__ import annotations
+
 import aiohttp
+import logging
+from datetime import datetime, timedelta
+from typing import Any
 
-from ambientika_py import authenticate, Device
-from returns.result import Failure
-from returns.primitives.exceptions import UnwrapFailedError
-
-from .const import AmbientikaApiClientAuthenticationError, AmbientikaApiClientError, DEFAULT_HOST
+from .const import DEFAULT_HOST
 
 LOGGER = logging.getLogger(__name__)
 
+API_BASE_URL = "https://app.ambientika.eu:4521"
 
+
+# Exception classes
 class AmbientikaApiClientError(Exception):
-    """Exception to indicate a general API error."""
+    """Base exception for Ambientika API client errors."""
+
+    pass
+
+
+class AmbientikaApiClientAuthenticationError(AmbientikaApiClientError):
+    """Authentication error for Ambientika API client."""
+
+    pass
+
+
+class AmbientikaApiClientCommunicationError(AmbientikaApiClientError):
+    """Communication error for Ambientika API client."""
+
+    pass
 
 
 class AmbientikaApiClient:
-    """API Client Class."""
+    """Unified API Client using direct HTTP calls.
 
-    def __init__(self, username: str, password: str) -> None:
+    This is the main API client that should be used throughout the integration.
+    It makes direct HTTP calls to the Ambientika API without external dependencies.
+    """
+
+    def __init__(self, username: str, password: str, host: str = DEFAULT_HOST) -> None:
         """Create an instance of the API."""
         self._username = username
         self._password = password
-        self._host = DEFAULT_HOST
-        self._api_client = None
+        self._host = host
+
+        # Authentication state
+        self._token: str | None = None
+        self._token_expires: datetime | None = None
         self._session: aiohttp.ClientSession | None = None
-        self._connector = aiohttp.TCPConnector(
-            limit=5,              # Reduced concurrent connections to avoid overwhelming the server
-            limit_per_host=1,     # Only 1 connection per host to reduce server load
-            ttl_dns_cache=300,    # Cache DNS lookups for 5 minutes
-            enable_cleanup_closed=True,
-            force_close=False,    # Enable keep-alive
-            keepalive_timeout=60  # Keep connections alive for 60 seconds
-        )
 
-        # Configure much longer timeouts to handle slow server responses
-        self._timeout = aiohttp.ClientTimeout(
-            total=30,        # Much longer total timeout - server can be very slow
-            connect=10,      # Longer connection timeout
-            sock_connect=10, # Longer socket connection timeout
-            sock_read=20     # Much longer read timeout for slow responses
-        )
+        # Cache for houses and devices
+        self.houses: list[dict] = []
+        self.devices: list[dict] = []
 
-    async def _ensure_client(self):
-        """Ensure we have an authenticated API client."""
-        if self._api_client is None:
-            LOGGER.debug("Authenticating with Ambientika API.")
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get or create aiohttp session."""
+        if self._session is None or self._session.closed:
+            timeout = aiohttp.ClientTimeout(total=30)
+            connector = aiohttp.TCPConnector(ssl=False)
+            self._session = aiohttp.ClientSession(timeout=timeout, connector=connector)
+        return self._session
 
-            # Create persistent session with timeout and connection pooling
-            if self._session is None or self._session.closed:
-                self._session = aiohttp.ClientSession(
-                    timeout=self._timeout,
-                    connector=self._connector,
-                    headers={
-                        "Connection": "keep-alive",
-                        "User-Agent": "HomeAssistant-Ambientika/1.0"
-                    }
-                )
+    async def close(self) -> None:
+        """Close the HTTP session."""
+        if self._session and not self._session.closed:
+            await self._session.close()
 
-            max_retries = 2  # Reduced retries to fail faster with long timeouts
-            retry_count = 0
-            last_error = None
+    async def _ensure_authenticated(self) -> bool:
+        """Ensure we have a valid authentication token."""
+        # Check if token is still valid (with 1 hour buffer)
+        if (
+            self._token
+            and self._token_expires
+            and self._token_expires > datetime.now() + timedelta(hours=1)
+        ):
+            return True
 
-            while retry_count < max_retries:
-                try:
-                    authenticator = await authenticate(
-                        self._username, self._password, self._host
-                    )
+        return await self._authenticate()
 
-                    # Handle authentication failure
-                    if isinstance(authenticator, Failure):
-                        error_msg = str(authenticator.failure())
-                        raise AmbientikaApiClientAuthenticationError(
-                            f"Authentication failed: {error_msg}"
+    async def _authenticate(self) -> bool:
+        """Authenticate with the Ambientika API.
+
+        Returns:
+            True if authentication successful, False otherwise
+
+        """
+        session = await self._get_session()
+
+        auth_url = f"{API_BASE_URL}/Users/authenticate"
+        auth_payload = {"Username": self._username, "Password": self._password}
+
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+
+        try:
+            async with session.post(
+                auth_url, json=auth_payload, headers=headers
+            ) as response:
+                if response.status == 200:
+                    auth_data = await response.json()
+                    self._token = auth_data.get("jwtToken")
+
+                    # Parse expiry date
+                    expires_str = auth_data.get("expiresAt")
+                    if expires_str:
+                        self._token_expires = datetime.fromisoformat(
+                            expires_str.replace("Z", "+00:00")
+                        ).replace(tzinfo=None)
+
+                    if self._token:
+                        LOGGER.info(
+                            "Authentication successful for user: %s",
+                            auth_data.get("completeName", self._username),
                         )
-
-                    self._api_client = authenticator.unwrap()
-
-                    # CRITICAL FIX: Replace the session in the underlying API to use our persistent session
-                    # This prevents the library from creating new sessions for every API call
-                    if hasattr(self._api_client, '_api') and self._session:
-                        # Store original session cleanup function
-                        original_session = getattr(self._api_client._api, '_session', None)
-
-                        # Monkey-patch the API methods to use our persistent session
-                        self._patch_api_methods(self._api_client._api)
-
-                        # Clean up the original session if it exists
-                        if original_session and original_session != self._session:
-                            try:
-                                await original_session.close()
-                            except Exception as e:
-                                LOGGER.warning(f"Error closing original session: {str(e)}")
-
-                    # Successfully set up client, break the retry loop
-                    break
-
-                except (TimeoutError, aiohttp.ClientError) as e:
-                    last_error = e
-                    retry_count += 1
-                    if retry_count < max_retries:
-                        wait_time = min(5 + retry_count * 3, 15)  # Longer backoff: 5s, 8s, 11s...
-                        LOGGER.warning(f"Authentication attempt {retry_count} failed: {str(e)}. Retrying in {wait_time} seconds...")
-                        await asyncio.sleep(wait_time)
-                        continue
-
-                    # Clean up session on final failure
-                    if self._session and not self._session.closed:
-                        await self._session.close()
-                        self._session = None
-                    self._api_client = None
-                    raise AmbientikaApiClientError(f"Connection failed after {max_retries} attempts: {str(last_error)}")
-                except Exception as e:
-                    # Clean up session on unexpected error
-                    if self._session and not self._session.closed:
-                        await self._session.close()
-                        self._session = None
-                    self._api_client = None
-                    if isinstance(e, AmbientikaApiClientAuthenticationError):
-                        raise
-                    raise AmbientikaApiClientError(f"Failed to setup API client: {str(e)}")
-
-    def _patch_api_methods(self, api):
-        """Patch the AmbientikaApi methods to use our persistent session."""
-        original_get = api.get
-        original_post = api.post
-
-        async def patched_get(path: str, params: dict = None):
-            if params is None:
-                params = {}
-            headers = {"Authorization": f"Bearer {api.token}"}
-
-            try:
-                async with self._session.get(
-                    url=f"{api.host}/{path}",
-                    headers=headers,
-                    params=params
-                ) as response:
-                    from ambientika_py import parse_response_body
-                    data = await parse_response_body(response)
-                    if response.status == 200:
-                        from returns.result import Success
-                        return Success(data)
+                        return True
                     else:
-                        from returns.result import Failure
-                        return Failure({"status_code": response.status, "data": data})
-            except Exception as e:
-                from returns.result import Failure
-                return Failure({"status_code": 0, "data": str(e)})
+                        LOGGER.error("Authentication response missing jwtToken")
+                        return False
+                else:
+                    response_text = await response.text()
+                    LOGGER.error(
+                        "Authentication failed: %s - %s", response.status, response_text
+                    )
+                    return False
 
-        async def patched_post(path: str, body: dict):
-            headers = {"Authorization": f"Bearer {api.token}"}
+        except Exception as e:
+            LOGGER.error("Authentication error: %s", str(e))
+            return False
 
-            try:
-                async with self._session.post(
-                    url=f"{api.host}/{path}",
-                    headers=headers,
-                    json=body
-                ) as response:
-                    from ambientika_py import parse_response_body
-                    data = await parse_response_body(response)
-                    if response.status == 200:
-                        from returns.result import Success
-                        return Success(data)
+    async def _make_authenticated_request(
+        self,
+        method: str,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]] | None:
+        """Make an authenticated HTTP request."""
+        if not await self._ensure_authenticated():
+            LOGGER.error("Failed to authenticate for request: %s", endpoint)
+            return None
+
+        session = await self._get_session()
+        url = f"{API_BASE_URL}/{endpoint.lstrip('/')}"
+
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/json",
+        }
+
+        if json_data:
+            headers["Content-Type"] = "application/json"
+
+        try:
+            async with session.request(
+                method, url, headers=headers, params=params, json=json_data
+            ) as response:
+                if response.status == 200:
+                    # Check if response has JSON content
+                    content_type = response.headers.get("content-type", "").lower()
+                    if "application/json" in content_type:
+                        return await response.json()
                     else:
-                        from returns.result import Failure
-                        return Failure({"status_code": response.status, "data": data})
-            except Exception as e:
-                from returns.result import Failure
-                return Failure({"status_code": 0, "data": str(e)})
+                        # Some endpoints return success without JSON content
+                        response_text = await response.text()
+                        LOGGER.debug(
+                            "API request successful but no JSON content: %s %s - content-type: %s, response: %s",
+                            method,
+                            endpoint,
+                            content_type,
+                            response_text[:100] if response_text else "empty",
+                        )
+                        # Return a success indicator for non-JSON responses
+                        return {"success": True, "response_text": response_text}
+                else:
+                    response_text = await response.text()
+                    LOGGER.error(
+                        "API request failed: %s %s - %s: %s",
+                        method,
+                        endpoint,
+                        response.status,
+                        response_text,
+                    )
+                    return None
 
-        # Replace the methods
-        api.get = patched_get
-        api.post = patched_post
+        except Exception as e:
+            LOGGER.error("API request error: %s %s - %s", method, endpoint, str(e))
+            return None
 
+    # Public API Methods
 
-    async def async_get_data(self) -> list[Device]:
+    async def async_get_houses(self) -> list[dict]:
+        """Get the houses."""
+        try:
+            houses = await self._make_authenticated_request("GET", "House/houses")
+            if houses:
+                self.houses = houses
+                LOGGER.debug("Retrieved %d houses", len(houses))
+                return houses
+            else:
+                LOGGER.warning("No houses found or API error")
+                return []
+        except Exception as e:
+            LOGGER.error("Error fetching houses: %s", str(e))
+            raise AmbientikaApiClientError(f"Failed to fetch houses: {e}") from e
+
+    async def async_get_devices(self, house_id: int | None = None) -> list[dict]:
+        """Get the devices for a house."""
+        try:
+            # If no house_id provided, use the first house
+            if house_id is None:
+                if not self.houses:
+                    await self.async_get_houses()
+                if self.houses:
+                    house_id = self.houses[0]["id"]
+                else:
+                    LOGGER.error("No houses available to get devices from")
+                    return []
+
+            devices = await self._make_authenticated_request(
+                "GET", "House/house-devices", params={"houseId": house_id}
+            )
+            if devices:
+                self.devices = devices
+                LOGGER.debug(
+                    "Retrieved %d devices for house %s", len(devices), house_id
+                )
+                return devices
+            else:
+                LOGGER.warning("No devices found for house %s", house_id)
+                return []
+        except Exception as e:
+            LOGGER.error("Error fetching devices for house %s: %s", house_id, str(e))
+            raise AmbientikaApiClientError(f"Failed to fetch devices: {e}") from e
+
+    async def async_get_data(self) -> list[dict[str, Any]]:
         """Get all devices from the API.
 
         The devices are flattened. Meaning, the information about rooms and houses is not made available to hass.
+        Updated to use the new API structure where devices are fetched separately.
         """
         try:
-            await self._ensure_client()
-            LOGGER.debug("fetching houses.")
+            LOGGER.debug("Fetching houses from API.")
+            houses = await self._make_authenticated_request("GET", "House/houses")
 
-            houses = await self._api_client.houses()
-            if isinstance(houses, Failure):
-                error_msg = str(houses.failure())
-                LOGGER.error(f"Failed to fetch houses: {error_msg}")
-                await self._cleanup()  # Force re-auth on next try
-                raise AmbientikaApiClientError(f"Ambientika API error: {error_msg}")
+            if not houses:
+                LOGGER.warning("No houses found in the response")
+                return []
 
-            try:
-                house_list = houses.unwrap()
-                if not house_list:
-                    LOGGER.warning("No houses found in the response")
-                    return []
+            LOGGER.debug(f"Found {len(houses)} houses")
 
-                LOGGER.debug(f"Found {len(house_list)} houses")
+            # Collect all devices from all houses using the new API structure
+            all_devices = []
+            for house in houses:
+                if not house:
+                    continue
 
-                # Extract all devices from all houses and rooms
-                devices = []
-                for house in house_list:
-                    if not house:
-                        continue
+                house_id = house.get("id")
+                house_name = house.get("name", "Unknown")
+                LOGGER.debug(f"Processing house: {house_name} (ID: {house_id})")
 
-                    LOGGER.debug(f"Processing house: {house.name}")
-                    if not hasattr(house, 'rooms'):
-                        LOGGER.warning(f"House {house.name} has no rooms attribute")
-                        continue
+                # The new API structure has rooms: null, so we fetch devices directly
+                if house_id:
+                    house_devices = await self.async_get_devices(house_id)
+                    if house_devices:
+                        LOGGER.debug(
+                            f"Found {len(house_devices)} devices in house {house_name}"
+                        )
+                        # Enrich devices with house information
+                        for device in house_devices:
+                            if device:
+                                device["house_id"] = house_id
+                                device["house_name"] = house_name
+                                all_devices.append(device)
+                    else:
+                        LOGGER.debug(f"No devices found in house {house_name}")
 
-                    for room in house.rooms:
-                        if not room:
-                            continue
-
-                        LOGGER.debug(f"Processing room: {room.name} with {len(room.devices) if hasattr(room, 'devices') else 0} devices")
-                        if hasattr(room, 'devices'):
-                            devices.extend([d for d in room.devices if d])
-
-                LOGGER.debug(f"Total devices found: {len(devices)}")
-                return devices
-
-            except UnwrapFailedError as e:
-                LOGGER.error(f"Failed to unwrap houses response: {e}")
-                await self._cleanup()
-                raise AmbientikaApiClientError("Failed to process houses data")
-
-        except aiohttp.ClientError as exception:
-            LOGGER.error(f"Connection error: {str(exception)}")
-            await self._cleanup()  # Force re-auth on next try
-            raise AmbientikaApiClientError(
-                f"Connection error: {str(exception)}"
-            ) from exception
-        except aiohttp.ServerTimeoutError as exception:
-            LOGGER.error(f"Server timeout error: {str(exception)}")
-            await self._cleanup()  # Force re-auth on next try
-            raise AmbientikaApiClientError(
-                f"Server timeout: {str(exception)}"
-            ) from exception
-        except TimeoutError as exception:
-            LOGGER.error(f"Request timeout error: {str(exception)}")
-            await self._cleanup()  # Force re-auth on next try
-            raise AmbientikaApiClientError(
-                f"Request timeout: {str(exception)}"
-            ) from exception
-        except Exception as exception:
-            LOGGER.error(f"Unknown error: {str(exception)}")
-            await self._cleanup()  # Force re-auth on next try
-            raise AmbientikaApiClientError(f"Unknown error: {str(exception)}") from exception
-
-    async def _cleanup(self):
-        """Internal cleanup of resources."""
-        try:
-            # Clean up the API client first
-            if self._api_client:
-                self._api_client = None
-
-            # Clean up our persistent session
-            if self._session and not self._session.closed:
-                try:
-                    await self._session.close()
-                except Exception as e:
-                    LOGGER.warning(f"Error closing persistent session: {str(e)}")
-                finally:
-                    self._session = None
+            LOGGER.debug(f"Total devices found: {len(all_devices)}")
+            return all_devices
 
         except Exception as e:
-            LOGGER.error(f"Error during cleanup: {str(e)}")
-        finally:
-            self._api_client = None
-            self._session = None
+            if "authentication" in str(e).lower() or "401" in str(e):
+                LOGGER.error(f"Authentication error: {e}")
+                raise AmbientikaApiClientAuthenticationError(str(e))
+            else:
+                LOGGER.error(f"API error: {e}")
+                raise AmbientikaApiClientError(str(e))
 
-    async def close(self):
-        """Close the API client and cleanup resources."""
-        await self._cleanup()
+    async def async_get_device_status(
+        self, device_serial: str
+    ) -> dict[str, Any] | None:
+        """Get individual device status with signal strength data."""
+        try:
+            LOGGER.debug(f"Fetching individual device status for {device_serial}")
+            status_data = await self._make_authenticated_request(
+                "GET",
+                "Device/device-status",
+                params={"deviceSerialNumber": device_serial},
+            )
+            if status_data:
+                LOGGER.debug(
+                    f"Individual device status for {device_serial}: {list(status_data.keys()) if isinstance(status_data, dict) else type(status_data)}"
+                )
+            return status_data
+        except Exception as e:
+            LOGGER.warning(f"Failed to fetch device status for {device_serial}: {e}")
+            return None
 
-        # Also close the connector
-        if self._connector and not self._connector.closed:
-            try:
-                await self._connector.close()
-            except Exception as e:
-                LOGGER.warning(f"Error closing connector: {str(e)}")
+    async def async_change_device_mode(
+        self,
+        device_serial: str,
+        operating_mode: str,
+        fan_speed: str | None = None,
+        light_sensor_level: str | None = None,
+        humidity_level: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Change device operating mode and settings."""
+        try:
+            LOGGER.debug(f"Changing device mode for {device_serial}: {operating_mode}")
+
+            payload = {"deviceSerialNumber": device_serial}
+            if operating_mode:
+                payload["operatingMode"] = operating_mode
+            if fan_speed:
+                payload["fanSpeed"] = fan_speed
+            if light_sensor_level:
+                payload["lightSensorLevel"] = light_sensor_level
+            if humidity_level:
+                payload["humidityLevel"] = humidity_level
+
+            LOGGER.debug(f"Sending payload to change-mode: {payload}")
+
+            result = await self._make_authenticated_request(
+                "POST", "Device/change-mode", json_data=payload
+            )
+
+            # Check if the result indicates success
+            if result and (isinstance(result, dict) and result.get("success")):
+                LOGGER.debug(f"Device mode change successful for {device_serial}")
+                return result
+            elif result:
+                LOGGER.debug(f"Device mode change result for {device_serial}: {result}")
+                return result
+            else:
+                LOGGER.warning(f"No response from change-mode API for {device_serial}")
+                return None
+
+        except Exception as e:
+            LOGGER.error(f"Failed to change device mode for {device_serial}: {e}")
+            return None
+
+    # Legacy compatibility methods for existing code that might still use these
+    async def _ensure_client(self):
+        """Ensure client is ready - compatibility method."""
+        return True
+
+    async def async_close(self):
+        """Legacy close method - compatibility."""
+        await self.close()
+
+    # Additional compatibility methods
+    async def get(self, endpoint: str, params: dict | None = None):
+        """Make a GET request - compatibility method."""
+        LOGGER.debug("Generic GET request to %s with params %s", endpoint, params)
+
+        if (
+            endpoint == "Device/device-status"
+            and params
+            and "deviceSerialNumber" in params
+        ):
+            return await self.async_get_device_status(params["deviceSerialNumber"])
+
+        LOGGER.warning(
+            "Generic GET method not fully implemented for endpoint: %s", endpoint
+        )
+        return None
+
+    async def post(self, endpoint: str, data: dict | None = None):
+        """Make a POST request - compatibility method."""
+        LOGGER.debug("Generic POST request to %s with data %s", endpoint, data)
+
+        if endpoint == "Device/change-mode" and data:
+            return await self.async_change_device_mode(
+                data.get("deviceSerialNumber"),
+                data.get("operatingMode"),
+                data.get("fanSpeed"),
+                data.get("humidityLevel"),
+            )
+
+        LOGGER.warning(
+            "Generic POST method not fully implemented for endpoint: %s", endpoint
+        )
+        return None

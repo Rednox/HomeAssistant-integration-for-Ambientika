@@ -14,6 +14,7 @@ class AmbientikaApiClientError(Exception):
 class AmbientikaApiClientAuthenticationError(AmbientikaApiClientError):
     """Exception to indicate an authentication error."""
 
+
 NAME = "Ambientika"
 DOMAIN = "ambientika"
 VERSION = "1.0.0"
@@ -25,18 +26,18 @@ DEFAULT_HOST = "https://app.ambientika.eu:4521"  # This is the default from ambi
 
 
 class FilterStatus(StrEnum):
-    """The filter status of the device."""
+    """The filter status of the device (FilterStatus from API)."""
 
-    Bad = "bad"
-    Medium = "medium"
-    Good = "good"
+    Good = "Good"
+    Medium = "Medium"
+    Bad = "Bad"
 
 
 class AirQuality(StrEnum):
-    """The air quality of the device."""
+    """The air quality of the device (AirQuality from API)."""
 
-    VeryGood = "very_good"
-    Good = "good"
-    Medium = "medium"
-    Poor = "poor"
-    Bad = "bad"
+    VeryGood = "VeryGood"
+    Good = "Good"
+    Medium = "Medium"
+    Poor = "Poor"
+    Bad = "Bad"

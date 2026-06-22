@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ambientika_py import Device
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.components.binary_sensor import BinarySensorEntity
@@ -31,7 +29,7 @@ class BinarySensorBase(CoordinatorEntity, BinarySensorEntity):
 
     _attr_should_poll = False  # Coordinator handles updates
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: dict) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self._device = device
@@ -69,7 +67,9 @@ class BinarySensorBase(CoordinatorEntity, BinarySensorEntity):
         for device in self.coordinator.data:
             if device.serial_number == self._serial:
                 # Get the current status without making an API call
-                return device.current_status if hasattr(device, 'current_status') else None
+                return (
+                    device.current_status if hasattr(device, "current_status") else None
+                )
         return None
 
 
@@ -80,7 +80,7 @@ class HumidityAlarmBinarySensor(BinarySensorBase):
     _attr_translation_key = "humidity_alarm"
     _attr_icon = "mdi:alarm-light"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: dict) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_humidity_alarm"
@@ -103,7 +103,7 @@ class NightAlarmBinarySensor(BinarySensorBase):
     _attr_translation_key = "night_alarm"
     _attr_icon = "mdi:alarm-light"
 
-    def __init__(self, coordinator: AmbientikaHub, device: Device) -> None:
+    def __init__(self, coordinator: AmbientikaHub, device: dict) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{self._serial}_night_alarm"

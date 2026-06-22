@@ -20,6 +20,7 @@ from .hub import AmbientikaHub
 # Optional enhanced hub for advanced zone management features
 try:
     from .enhanced_hub import EnhancedAmbientikaHub
+
     ENHANCED_HUB_AVAILABLE = True
 except ImportError:
     ENHANCED_HUB_AVAILABLE = False
@@ -40,16 +41,26 @@ DIAGNOSTIC_PLATFORMS: list[Platform] = [
 ]
 
 # Service schemas
-SYNC_ZONES_SCHEMA = vol.Schema({
-    vol.Optional("entry_id"): cv.string,
-    vol.Optional("force_resync", default=False): cv.boolean,
-    vol.Optional("create_missing_floors", default=True): cv.boolean,
-    vol.Optional("create_missing_areas", default=True): cv.boolean,
-})
+SYNC_ZONES_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("force_resync", default=False): cv.boolean,
+        vol.Optional("create_missing_floors", default=True): cv.boolean,
+        vol.Optional("create_missing_areas", default=True): cv.boolean,
+    }
+)
 
-GET_ZONE_STATUS_SCHEMA = vol.Schema({
-    vol.Optional("entry_id"): cv.string,
-})
+GET_ZONE_STATUS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+
+REFRESH_DEVICES_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+    }
+)
 
 
 # TODO: can we reduce the frequency of api calls for bad devices?
@@ -60,7 +71,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Choose hub type based on availability and configuration
     # For testing purposes, enable enhanced hub if available
-    use_enhanced_hub = ENHANCED_HUB_AVAILABLE  # Temporarily force enhanced hub for testing
+    use_enhanced_hub = (
+        ENHANCED_HUB_AVAILABLE  # Temporarily force enhanced hub for testing
+    )
 
     if use_enhanced_hub:
         _LOGGER.info("Using Enhanced Ambientika Hub with zone management features")
@@ -80,8 +93,63 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Register zone sync services
     await _register_zone_sync_services(hass)
+    await _register_device_services(hass)
 
     return True
+
+
+async def _register_device_services(hass: HomeAssistant) -> None:
+    """Register device management services."""
+    try:
+        # Register manual refresh service
+        if not hass.services.has_service(DOMAIN, "refresh_devices"):
+            hass.services.async_register(
+                DOMAIN,
+                "refresh_devices",
+                _handle_refresh_devices_service,
+                schema=REFRESH_DEVICES_SCHEMA,
+            )
+            _LOGGER.debug("Registered refresh_devices service")
+
+    except Exception as e:
+        _LOGGER.error("Failed to register device services: %s", e)
+
+
+async def _handle_refresh_devices_service(call: ServiceCall) -> None:
+    """Handle the refresh_devices service call."""
+    try:
+        entry_id = call.data.get("entry_id")
+
+        # Get hubs to refresh
+        domain_data = call.hass.data.get(DOMAIN, {})
+
+        if not domain_data:
+            _LOGGER.warning("No Ambientika integrations available")
+            return
+
+        # Refresh specific entry or all entries
+        entries_to_refresh = (
+            [entry_id]
+            if entry_id
+            else [key for key in domain_data if key != "zone_sync"]
+        )
+
+        results = {}
+        for refresh_entry_id in entries_to_refresh:
+            hub = domain_data.get(refresh_entry_id)
+            if hub and hasattr(hub, "invalidate_cache"):
+                # Force cache invalidation and immediate refresh
+                hub.invalidate_cache()
+                await hub.async_request_refresh()
+                results[refresh_entry_id] = "refreshed"
+                _LOGGER.info("Device data refreshed for entry %s", refresh_entry_id)
+            else:
+                _LOGGER.warning("Hub not found for entry %s", refresh_entry_id)
+
+        _LOGGER.info("Manual device refresh completed for %d entries", len(results))
+
+    except Exception as e:
+        _LOGGER.error("Error in refresh_devices service: %s", e)
 
 
 async def _register_zone_sync_services(hass: HomeAssistant) -> None:
@@ -119,7 +187,7 @@ async def _handle_sync_zones_service(call: ServiceCall) -> None:
         create_missing_areas = call.data.get("create_missing_areas", True)
 
         # Get zone sync managers
-        zone_sync_data = call.hass.data.get(DOMAIN, {}).get('zone_sync', {})
+        zone_sync_data = call.hass.data.get(DOMAIN, {}).get("zone_sync", {})
 
         if not zone_sync_data:
             _LOGGER.warning("No zone sync managers available")
@@ -141,9 +209,15 @@ async def _handle_sync_zones_service(call: ServiceCall) -> None:
 
                 result = await zone_sync.async_sync_zones()
                 results[sync_entry_id] = result
-                _LOGGER.info("Zone sync completed for entry %s: %s", sync_entry_id, result.get("status"))
+                _LOGGER.info(
+                    "Zone sync completed for entry %s: %s",
+                    sync_entry_id,
+                    result.get("status"),
+                )
             else:
-                _LOGGER.warning("Zone sync manager not found for entry %s", sync_entry_id)
+                _LOGGER.warning(
+                    "Zone sync manager not found for entry %s", sync_entry_id
+                )
 
     except Exception as e:
         _LOGGER.error("Error in sync_zones service: %s", e)
@@ -155,7 +229,7 @@ async def _handle_get_zone_status_service(call: ServiceCall) -> None:
         entry_id = call.data.get("entry_id")
 
         # Get zone sync managers
-        zone_sync_data = call.hass.data.get(DOMAIN, {}).get('zone_sync', {})
+        zone_sync_data = call.hass.data.get(DOMAIN, {}).get("zone_sync", {})
 
         if not zone_sync_data:
             _LOGGER.warning("No zone sync managers available")
@@ -170,9 +244,15 @@ async def _handle_get_zone_status_service(call: ServiceCall) -> None:
             if zone_sync:
                 status = zone_sync.get_sync_status()
                 status_results[sync_entry_id] = status
-                _LOGGER.debug("Zone sync status for entry %s: %s", sync_entry_id, status.get("zone_mappings_count", 0))
+                _LOGGER.debug(
+                    "Zone sync status for entry %s: %s",
+                    sync_entry_id,
+                    status.get("zone_mappings_count", 0),
+                )
             else:
-                _LOGGER.warning("Zone sync manager not found for entry %s", sync_entry_id)
+                _LOGGER.warning(
+                    "Zone sync manager not found for entry %s", sync_entry_id
+                )
 
         # Log the combined status
         _LOGGER.info("Zone sync status retrieved for %d entries", len(status_results))
@@ -190,8 +270,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hub.async_unload()
 
         # Clean up zone sync data
-        if 'zone_sync' in hass.data.get(DOMAIN, {}):
-            hass.data[DOMAIN]['zone_sync'].pop(entry.entry_id, None)
+        if "zone_sync" in hass.data.get(DOMAIN, {}):
+            hass.data[DOMAIN]["zone_sync"].pop(entry.entry_id, None)
 
     return unloaded
 

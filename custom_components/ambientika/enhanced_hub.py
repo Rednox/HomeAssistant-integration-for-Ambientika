@@ -39,6 +39,7 @@ class ZoneInfo:
     device_count: int = 0
 
     def __post_init__(self):
+        """Initialize default values for mutable fields."""
         if self.slave_devices is None:
             self.slave_devices = []
         if self.room_ids is None:
@@ -74,7 +75,9 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
         self._rate_limit_lock = asyncio.Lock()
         self._last_update_time = 0
         self._cached_data = None
-        self._min_time_between_updates = 30
+        self._min_time_between_updates = (
+            15  # Reduced from 30 to 15 seconds for better responsiveness
+        )
 
         # Zone management attributes
         self._houses: dict[int, HouseInfo] = {}
@@ -86,7 +89,9 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
             hass=hass,
             logger=LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(minutes=5),
+            update_interval=timedelta(
+                minutes=1
+            ),  # Reduced from 5 to 1 minute for better responsiveness
         )
 
     async def login(self) -> None:
@@ -96,8 +101,18 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
             password=self._credentials["password"],
         )
 
-        # Fetch initial device data
-        self.devices = await self.client.async_get_data()
+        # Import DeviceWrapper from hub module
+        from .hub import DeviceWrapper
+
+        # Fetch initial device data and wrap it
+        raw_devices = await self.client.async_get_data()
+        self.devices = [
+            DeviceWrapper(device_data, self.client) for device_data in raw_devices
+        ]
+
+        LOGGER.debug(
+            f"Loaded {len(self.devices)} devices with wrappers in enhanced hub"
+        )
 
         # Initialize zone information
         await self._initialize_zone_data()
@@ -108,7 +123,7 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
 
         try:
             # Get houses with zone information if available
-            if hasattr(self.client, '_api_client') and self.client._api_client:
+            if hasattr(self.client, "_api_client") and self.client._api_client:
                 houses_result = await self.client._api_client.houses()
 
                 if isinstance(houses_result, Success):
@@ -121,8 +136,10 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
         # Always process device-level zone information
         self._process_device_zone_data()
 
-        LOGGER.info(f"Zone initialization complete: {len(self._houses)} houses, "
-                   f"{len(self._device_zones)} devices in zones")
+        LOGGER.info(
+            f"Zone initialization complete: {len(self._houses)} houses, "
+            f"{len(self._device_zones)} devices in zones"
+        )
 
     async def _process_house_zone_data(self, houses) -> None:
         """Process zone data from house information."""
@@ -132,12 +149,14 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                     house_id=house.id,
                     house_name=house.name,
                     zones={},
-                    has_zones=getattr(house, 'has_zones', False),
-                    total_devices=len([device for room in house.rooms for device in room.devices])
+                    has_zones=getattr(house, "has_zones", False),
+                    total_devices=len(
+                        [device for room in house.rooms for device in room.devices]
+                    ),
                 )
 
                 # Process zone information if available
-                if hasattr(house, 'zones') and house.zones:
+                if hasattr(house, "zones") and house.zones:
                     LOGGER.debug(f"House {house.name} has zone data: {house.zones}")
                     # Note: The zones structure from API might need additional processing
                     # depending on the actual API response format
@@ -145,15 +164,17 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                 self._houses[house.id] = house_info
 
             except Exception as e:
-                LOGGER.error(f"Error processing house {getattr(house, 'name', 'Unknown')}: {e}")
+                LOGGER.error(
+                    f"Error processing house {getattr(house, 'name', 'Unknown')}: {e}"
+                )
 
     def _process_device_zone_data(self) -> None:
         """Process zone information from device data."""
         for device in self.devices:
             try:
                 serial = device.serial_number
-                zone_index = getattr(device, 'zone_index', 0)
-                role = getattr(device, 'role', '').lower()
+                zone_index = getattr(device, "zone_index", 0)
+                role = getattr(device, "role", "").lower()
 
                 # Track device zone assignment
                 self._device_zones[serial] = zone_index
@@ -163,15 +184,21 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                     self._zone_slaves[zone_index] = []
 
                 # Assign master/slave roles
-                if role == 'master':
+                if role == "master":
                     self._zone_masters[zone_index] = serial
-                    LOGGER.debug(f"Device {device.name} ({serial}) is master for zone {zone_index}")
-                elif role in ['slave', 'slaveequalmaster']:
+                    LOGGER.debug(
+                        f"Device {device.name} ({serial}) is master for zone {zone_index}"
+                    )
+                elif role in ["slave", "slaveequalmaster"]:
                     self._zone_slaves[zone_index].append(serial)
-                    LOGGER.debug(f"Device {device.name} ({serial}) is slave in zone {zone_index}")
+                    LOGGER.debug(
+                        f"Device {device.name} ({serial}) is slave in zone {zone_index}"
+                    )
 
             except Exception as e:
-                LOGGER.error(f"Error processing device zone data for {device.serial_number}: {e}")
+                LOGGER.error(
+                    f"Error processing device zone data for {device.serial_number}: {e}"
+                )
 
     def get_device_zone(self, serial_number: str) -> int:
         """Get the zone index for a device."""
@@ -225,15 +252,14 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                     slave_names.append(device.name)
 
             zones[zone_index] = {
-                "master": {
-                    "serial": master_serial,
-                    "name": master_name
-                } if master_serial else None,
+                "master": {"serial": master_serial, "name": master_name}
+                if master_serial
+                else None,
                 "slaves": [
                     {"serial": serial, "name": name}
                     for serial, name in zip(slaves, slave_names)
                 ],
-                "device_count": len(self.get_zone_devices(zone_index))
+                "device_count": len(self.get_zone_devices(zone_index)),
             }
 
         return {
@@ -244,10 +270,10 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                 house_id: {
                     "name": house_info.house_name,
                     "has_zones": house_info.has_zones,
-                    "total_devices": house_info.total_devices
+                    "total_devices": house_info.total_devices,
                 }
                 for house_id, house_info in self._houses.items()
-            }
+            },
         }
 
     def invalidate_cache(self) -> None:
@@ -263,40 +289,80 @@ class EnhancedAmbientikaHub(DataUpdateCoordinator):
                 current_time = self._hass.loop.time()
                 time_since_last_update = current_time - self._last_update_time
 
-                if self._cached_data is not None and time_since_last_update < self._min_time_between_updates:
-                    LOGGER.debug("Using cached data (%.2f seconds since last update)", time_since_last_update)
+                if (
+                    self._cached_data is not None
+                    and time_since_last_update < self._min_time_between_updates
+                ):
+                    LOGGER.debug(
+                        "Using cached data (%.2f seconds since last update)",
+                        time_since_last_update,
+                    )
                     return self._cached_data
 
-                LOGGER.debug("HUB: Fetching data from Ambientika API with zone information.")
-                devices = await self.client.async_get_data()
+                LOGGER.debug(
+                    "HUB: Fetching data from Ambientika API with zone information."
+                )
+
+                # Import DeviceWrapper from hub module
+                from .hub import DeviceWrapper
+
+                # Get fresh device data and update wrappers
+                raw_devices = await self.client.async_get_data()
+                updated_devices = []
 
                 # Update device status
-                for device in devices:
+                for device_data in raw_devices:
                     try:
-                        LOGGER.debug(f"Updating status for device {device.serial_number}")
-                        status = await device.status()
+                        device_wrapper = DeviceWrapper(device_data, self.client)
+
+                        LOGGER.debug(
+                            f"Updating status for device {device_wrapper.serial_number}"
+                        )
+                        status = await device_wrapper.status()
                         if isinstance(status, Success):
-                            device.current_status = status.unwrap()
+                            device_wrapper.current_status = status.unwrap()
                             # Add zone information to device status
-                            device.zone_info = {
-                                "zone_index": self.get_device_zone(device.serial_number),
-                                "role_in_zone": self.get_device_role_in_zone(device.serial_number),
-                                "zone_master": self.get_zone_master(self.get_device_zone(device.serial_number)),
-                                "zone_devices": self.get_zone_devices(self.get_device_zone(device.serial_number))
+                            device_wrapper.zone_info = {
+                                "zone_index": self.get_device_zone(
+                                    device_wrapper.serial_number
+                                ),
+                                "role_in_zone": self.get_device_role_in_zone(
+                                    device_wrapper.serial_number
+                                ),
+                                "zone_master": self.get_zone_master(
+                                    self.get_device_zone(device_wrapper.serial_number)
+                                ),
+                                "zone_devices": self.get_zone_devices(
+                                    self.get_device_zone(device_wrapper.serial_number)
+                                ),
                             }
-                            LOGGER.debug(f"Successfully updated device {device.serial_number} with zone info")
+                            LOGGER.debug(
+                                f"Successfully updated device {device_wrapper.serial_number} with zone info"
+                            )
                         elif isinstance(status, Failure):
-                            LOGGER.warning(f"Failed to get status for device {device.serial_number}: {status.failure()}")
+                            LOGGER.warning(
+                                f"Failed to get status for device {device_wrapper.serial_number}: {status.failure()}"
+                            )
+
+                        updated_devices.append(device_wrapper)
+
                     except Exception as e:
-                        LOGGER.error(f"Error updating device {device.serial_number}: {str(e)}")
+                        device_serial = (
+                            device_data.get("serialNumber", "Unknown")
+                            if isinstance(device_data, dict)
+                            else "Unknown"
+                        )
+                        LOGGER.error(f"Error updating device {device_serial}: {str(e)}")
                         continue
 
                 # Refresh zone data periodically
-                if current_time - self._last_update_time > 300:  # Refresh zone data every 5 minutes
+                if (
+                    current_time - self._last_update_time > 300
+                ):  # Refresh zone data every 5 minutes
                     self._process_device_zone_data()
 
-                LOGGER.debug(f"Update completed for {len(devices)} devices")
-                self._cached_data = devices
+                LOGGER.debug(f"Update completed for {len(updated_devices)} devices")
+                self._cached_data = updated_devices
                 self._last_update_time = current_time
                 return self._cached_data
 

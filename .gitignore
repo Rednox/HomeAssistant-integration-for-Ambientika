@@ -13,3 +13,7 @@ coverage.xml
 # Home Assistant configuration
 config/*
 !config/configuration.yaml
+
+# Debug credentials (never commit these!)
+debug/credentials.py
+debug/.env
