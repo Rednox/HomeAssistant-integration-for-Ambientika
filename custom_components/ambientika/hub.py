@@ -12,8 +12,6 @@ from datetime import timedelta
 import asyncio
 from typing import Any
 
-from returns.result import Success, Failure
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -26,6 +24,8 @@ from .api import (
     AmbientikaApiClient,
     AmbientikaApiClientAuthenticationError,
     AmbientikaApiClientError,
+    Failure,
+    Success,
 )
 from .const import DOMAIN, LOGGER
 
@@ -126,6 +126,11 @@ class DeviceWrapper:
                 return Failure("No result received from API")
         except Exception as e:
             return Failure(str(e))
+
+    @property
+    def api(self) -> AmbientikaApiClient:
+        """Expose API client for legacy entity call-sites."""
+        return self._api_client
 
 
 class AmbientikaHub(DataUpdateCoordinator):

@@ -144,7 +144,7 @@ async def async_setup_entry(
             await zone_sync.async_initialize()
 
             # Store zone sync manager for use by other components
-            if not hasattr(hass.data[DOMAIN], "zone_sync"):
+            if "zone_sync" not in hass.data[DOMAIN]:
                 hass.data[DOMAIN]["zone_sync"] = {}
             hass.data[DOMAIN]["zone_sync"][entry.entry_id] = zone_sync
         except Exception as e:

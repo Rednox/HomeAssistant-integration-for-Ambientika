@@ -4,10 +4,12 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 import sys
 
 # Add the custom components path to import our API client
-sys.path.insert(0, "/workspaces/HomeAssistant-integration-for-Ambientika")
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from custom_components.ambientika.api import AmbientikaApiClient
 
@@ -51,23 +53,14 @@ class DeviceWrapper:
         return self._data.get("deviceType", "")
 
     async def status(self):
-        """Get device status (returns Success/Failure pattern)."""
+        """Get device status."""
         try:
             status_data = await self._api_client.async_get_device_status(
                 self.serial_number
             )
-            if status_data:
-                from returns.result import Success
-
-                return Success(status_data)
-            else:
-                from returns.result import Failure
-
-                return Failure("No status data received")
+            return status_data
         except Exception as e:
-            from returns.result import Failure
-
-            return Failure(str(e))
+            return {"error": str(e)}
 
 
 async def test_device_wrapper():
@@ -115,9 +108,9 @@ async def test_device_wrapper():
                 print("  Testing status method...")
                 status_result = await device_wrapper.status()
                 print(f"  Status result type: {type(status_result)}")
-                if hasattr(status_result, "unwrap"):
+                if isinstance(status_result, dict) and "error" not in status_result:
                     try:
-                        status_data = status_result.unwrap()
+                        status_data = status_result
                         print(
                             f"  Status data keys: {list(status_data.keys()) if isinstance(status_data, dict) else type(status_data)}"
                         )

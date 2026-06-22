@@ -19,6 +19,30 @@ LOGGER = logging.getLogger(__name__)
 API_BASE_URL = "https://app.ambientika.eu:4521"
 
 
+class Success:
+    """Lightweight success result for legacy compatibility."""
+
+    def __init__(self, value: Any) -> None:
+        """Store success value."""
+        self._value = value
+
+    def unwrap(self) -> Any:
+        """Return wrapped success value."""
+        return self._value
+
+
+class Failure:
+    """Lightweight failure result for legacy compatibility."""
+
+    def __init__(self, error: Any) -> None:
+        """Store failure value."""
+        self._error = error
+
+    def failure(self) -> Any:
+        """Return wrapped failure value."""
+        return self._error
+
+
 # Exception classes
 class AmbientikaApiClientError(Exception):
     """Base exception for Ambientika API client errors."""
@@ -50,6 +74,9 @@ class AmbientikaApiClient:
         self._username = username
         self._password = password
         self._host = host
+        # Compatibility aliases for legacy call-sites.
+        self._api = self
+        self._api_client = self
 
         # Authentication state
         self._token: str | None = None
@@ -355,6 +382,18 @@ class AmbientikaApiClient:
             LOGGER.error(f"Failed to change device mode for {device_serial}: {e}")
             return None
 
+    async def async_reset_filter(self, device_serial: str) -> dict[str, Any] | None:
+        """Reset filter status for a device."""
+        try:
+            return await self._make_authenticated_request(
+                "GET",
+                "Device/reset-filter",
+                params={"deviceSerialNumber": device_serial},
+            )
+        except Exception as e:
+            LOGGER.error(f"Failed to reset filter for {device_serial}: {e}")
+            return None
+
     # Legacy compatibility methods for existing code that might still use these
     async def _ensure_client(self):
         """Ensure client is ready - compatibility method."""
@@ -363,6 +402,17 @@ class AmbientikaApiClient:
     async def async_close(self):
         """Legacy close method - compatibility."""
         await self.close()
+
+    async def houses(self):
+        """Legacy houses API returning Success/Failure result."""
+        houses = await self.async_get_houses()
+        if houses:
+            return Success(houses)
+        return Failure("No houses found")
+
+    async def get_houses(self) -> list[dict]:
+        """Legacy helper returning raw houses list."""
+        return await self.async_get_houses()
 
     # Additional compatibility methods
     async def get(self, endpoint: str, params: dict | None = None):
@@ -374,26 +424,62 @@ class AmbientikaApiClient:
             and params
             and "deviceSerialNumber" in params
         ):
-            return await self.async_get_device_status(params["deviceSerialNumber"])
+            status = await self.async_get_device_status(params["deviceSerialNumber"])
+            return Success(status) if status is not None else Failure("No status data")
 
-        LOGGER.warning(
-            "Generic GET method not fully implemented for endpoint: %s", endpoint
+        if (
+            endpoint in {"Device/reset-filter", "device/reset-filter"}
+            and params
+            and "deviceSerialNumber" in params
+        ):
+            result = await self.async_reset_filter(params["deviceSerialNumber"])
+            return Success(result) if result is not None else Failure("Reset failed")
+
+        result = await self._make_authenticated_request("GET", endpoint, params=params)
+        return (
+            Success(result)
+            if result is not None
+            else Failure(f"GET request failed for endpoint: {endpoint}")
         )
-        return None
 
     async def post(self, endpoint: str, data: dict | None = None):
         """Make a POST request - compatibility method."""
         LOGGER.debug("Generic POST request to %s with data %s", endpoint, data)
 
         if endpoint == "Device/change-mode" and data:
-            return await self.async_change_device_mode(
+            result = await self.async_change_device_mode(
                 data.get("deviceSerialNumber"),
                 data.get("operatingMode"),
                 data.get("fanSpeed"),
                 data.get("humidityLevel"),
             )
+            return (
+                Success(result)
+                if result is not None
+                else Failure("Device/change-mode request failed")
+            )
 
-        LOGGER.warning(
-            "Generic POST method not fully implemented for endpoint: %s", endpoint
+        result = await self._make_authenticated_request(
+            "POST",
+            endpoint,
+            json_data=data,
         )
-        return None
+        return (
+            Success(result)
+            if result is not None
+            else Failure(f"POST request failed for endpoint: {endpoint}")
+        )
+
+    async def put(self, endpoint: str, data: dict | None = None):
+        """Make a PUT request - compatibility method."""
+        LOGGER.debug("Generic PUT request to %s with data %s", endpoint, data)
+        result = await self._make_authenticated_request(
+            "PUT",
+            endpoint,
+            json_data=data,
+        )
+        return (
+            Success(result)
+            if result is not None
+            else Failure(f"PUT request failed for endpoint: {endpoint}")
+        )

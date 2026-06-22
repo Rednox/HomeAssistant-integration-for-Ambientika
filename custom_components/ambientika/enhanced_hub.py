@@ -12,8 +12,6 @@ import asyncio
 from typing import Any
 from dataclasses import dataclass
 
-from returns.result import Success, Failure
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -24,6 +22,8 @@ from .api import (
     AmbientikaApiClient,
     AmbientikaApiClientAuthenticationError,
     AmbientikaApiClientError,
+    Failure,
+    Success,
 )
 from .const import DOMAIN, LOGGER
 

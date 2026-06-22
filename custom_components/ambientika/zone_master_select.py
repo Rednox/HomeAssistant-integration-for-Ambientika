@@ -61,8 +61,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.entity import EntityCategory
 
-from returns.result import Success
-
+from .api import Success
 from .const import DOMAIN, LOGGER
 from .hub import AmbientikaHub
 from .sensor import OperatingMode
